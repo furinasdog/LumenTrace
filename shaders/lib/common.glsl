@@ -1,6 +1,7 @@
 #ifndef LT_COMMON
 #define LT_COMMON
 #include "/lib/config.glsl"
+#include "/lib/emitters.glsl"
 uniform vec3 cameraPosition;
 uniform vec3 previousCameraPosition;
 uniform vec3 sunPosition;
@@ -18,9 +19,26 @@ uniform int frameCounter, isEyeInWater;
 uniform sampler2D noisetex;
 const vec3 ltLuma=vec3(0.2126,0.7152,0.0722);
 float ltSat(float v){return clamp(v,0.0,1.0);}
+#ifdef LT_END
+const vec3 lt_end_origin = vec3(0.0, 80.0, 0.0);
+const float lt_lens_distance = 131072.0;
+const vec3 lt_bh_axis = normalize(vec3(0.86, 0.28, 0.44));
+vec3 ltEndAxis(){
+    vec3 source=lt_bh_axis*lt_lens_distance+lt_end_origin-cameraPosition;
+    return dot(source,source)>0.000001 ? normalize(source):lt_bh_axis;
+}
+vec3 ltEndShadow(vec3 pos){
+    vec3 axis=ltEndAxis();
+    vec3 ref=abs(axis.y)<0.99 ? vec3(0,1,0):vec3(1,0,0);
+    vec3 right=normalize(cross(ref,axis));
+    vec3 up=cross(axis,right);
+    vec3 anchor=pos+fract(cameraPosition);
+    return vec3(dot(right,anchor)/shadowDistance,dot(up,anchor)/shadowDistance,-dot(axis,anchor)/256.0);
+}
+#endif
 vec3 ltSolar(){
 #ifdef LT_END
-    return normalize(vec3(0.86,0.28,0.44));
+    return ltEndAxis();
 #elif defined LT_NETHER
     return vec3(0.0,1.0,0.0);
 #else

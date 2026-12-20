@@ -13,8 +13,12 @@ void main(){
     ltId=int(mc_Entity.x)-10000;
     vec2 lm=clamp(((gl_TextureMatrix[1]*gl_MultiTexCoord1).xy-0.03125)*(16.0/15.0),0.0,1.0);
     ltTex=(gl_TextureMatrix[0]*gl_MultiTexCoord0).xy;
-    if (ltId>=1 && ltId<=18 || mc_Entity.x==0.0 || mc_Entity.x==-1.0)
+    if (ltId>=1 && ltId<=19 || mc_Entity.x==0.0 || mc_Entity.x==-1.0)
         ltVoxelWrite(pos, at_midBlock, max(1,ltId), gl_Color.rgb, mc_midTexCoord.xy, lm, gtexture);
+#ifdef LT_END
+    gl_Position=vec4(ltEndShadow(pos),1.0);
+#else
     gl_Position=gl_ProjectionMatrix*lightSpace;
+#endif
     gl_Position.xyz=ltWarp(gl_Position.xyz);
 }

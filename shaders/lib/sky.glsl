@@ -34,7 +34,7 @@ vec3 ltSkyAir(vec3 dir, vec3 sun, float day, float rain) {
     float sunlit = max(day, 0.63 * lowSun * smoothstep(-0.23, 0.06, sun.y));
     vec3 moonHalo = vec3(0.048, 0.068, 0.14) * (0.010 / max(1.010 + dot(dir, sun), 0.01));
     vec3 night = mix(vec3(0.004, 0.009, 0.024), vec3(0.031, 0.046, 0.073), diffusion);
-    vec3 storm = mix(vec3(0.207, 0.284, 0.381), vec3(0.532, 0.592, 0.663), diffusion);
+    vec3 storm = mix(vec3(0.207, 0.284, 0.381), vec3(0.67, 0.76, 0.90), diffusion);
     vec3 result = mix(night + moonHalo * (1.0 - rain), mix(sky, storm, rain), sunlit);
     return result * (0.45 + 0.55 * smoothstep(-0.43, 0.0, dir.y));
 }
@@ -156,7 +156,9 @@ vec3 ltSky(vec3 dir, vec3 sun, float day, float rain) {
         color = mix(color, vec3(1.1, 1.16, 1.26), high * 0.38 * day * (1.0 - rain));
     }
     vec4 cloud = ltSkyClouds(dir, sun, day, rain);
-    return color * (1.0 - cloud.a) + cloud.rgb;
+    // Forward scatter from the long, humid path below the cloud base.
+    float path=rain*day*exp2(-4.8*max(0.0,dir.y));
+    return color*(1.0-cloud.a)+cloud.rgb+vec3(0.072,0.097,0.151)*path;
 }
 
 #elif defined LT_END

@@ -1,5 +1,5 @@
 #include "/lib/common.glsl"
-uniform sampler2D colortex5,colortex6;
+uniform sampler2D colortex5,colortex6,colortex11;
 in vec2 ltUV;
 layout(location=0) out vec4 displayColor;
 vec3 ltTone(vec3 x){
@@ -15,7 +15,15 @@ void main(){
         vec3 farBlur=textureLod(colortex5,ltUV,5.75).rgb;
         vec3 glow=mix(nearBlur,farBlur,0.4);
         float y=dot(glow,ltLuma)*exposure;
-        rgb+=max(glow-rgb*0.55,vec3(0.0))*LT_GLOW*(0.058+0.26*smoothstep(0.10,1.2,y));
+        rgb+=max(glow-rgb*0.91,vec3(0.0))*LT_GLOW*(0.058+0.26*smoothstep(0.10,1.2,y));
+    }
+    if (LT_LAMP_HALO>0.0) {
+        float lod=log2(max(1.0,viewHeight/1080.0));
+        vec3 core=textureLod(colortex11,ltUV,lod+4.0).rgb;
+        vec3 middle=textureLod(colortex11,ltUV,lod+5.6).rgb;
+        vec3 air=textureLod(colortex11,ltUV,lod+6.9).rgb;
+        vec3 halo=core*0.060+middle*0.115+air*0.163;
+        rgb+=LT_LAMP_HALO*halo/(1.0+2.5*dot(rgb,ltLuma));
     }
     vec3 mapped=ltTone(rgb*exposure*vec3(1.035,1.0,0.969));
     mapped=mix(vec3(dot(mapped,ltLuma)),mapped,0.97-0.115*ltRain());

@@ -36,6 +36,10 @@ def sources():
         if p.is_file() and p.suffix in (".glsl",".properties",".lang",".json"):
             files[p.relative_to(ROOT).as_posix()] = p.read_bytes()
     for folder, dim in DIMS.items():
+        files[f"shaders/{folder}/deferred.csh"] = (
+            f'#version 430 compatibility\n#define LT_{dim}\n'
+            '#include "/passes/radiance_csh.glsl"\n'
+        ).encode()
         for name, pair in PROGRAMS.items():
             for stage, code in zip(("vsh","fsh"),pair):
                 unit = f'#version 430 compatibility\n#define LT_{dim}\n#define LT_{name.upper()}\n'

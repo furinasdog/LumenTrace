@@ -1,6 +1,7 @@
 #include "/lib/common.glsl"
 uniform sampler2D colortex5,colortex6;
 const bool colortex5MipmapEnabled = true;
+const bool colortex11MipmapEnabled = true;
 /* RENDERTARGETS: 6 */
 layout(location=0) out vec4 meter;
 void main(){

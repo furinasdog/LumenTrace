@@ -110,10 +110,14 @@ def tasks(files, matrix):
         variants.update(profile_options(files))
         variants["minimal"] = {
             "LT_GI_RAYS": "0", "LT_WATER_STEPS": "0", "LT_CLOUD_STEPS": "3",
+            "LT_POINT_LIGHTS": "0.0", "LT_CONTACT": "0.0", "LT_LAMP_HALO": "0.0",
             "LT_TEMPORAL": False, "LT_REFLECT": False,
         }
     for variant, options in variants.items():
         configured = configure(files, options)
+        for world in build.DIMS:
+            compute = f"shaders/{world}/deferred.csh"
+            yield variant + "/" + compute, {"comp": expand(configured, compute)}
         for name in pairs:
             sources = {ext: expand(configured, name + suffix)
                        for ext, suffix in (("vert", ".vsh"), ("frag", ".fsh"))}
@@ -158,8 +162,9 @@ def main():
     for error in errors[:10]:
         print(error, file=sys.stderr)
     count = len(jobs)
+    compute = sum("comp" in sources for _, (_, sources) in jobs)
     print(f"GLSL: {count - len(errors)}/{count} checks passed "
-          f"({count - 2 * len(build.DIMS)} linked pairs, {2 * len(build.DIMS)} Voxy callbacks)")
+          f"({count - compute - 2 * len(build.DIMS)} linked pairs, {compute} compute, {2 * len(build.DIMS)} Voxy callbacks)")
     return int(bool(errors))
 
 

@@ -1,9 +1,6 @@
 // Positions in End blocks relative to the island.
-const vec3 lt_end_origin = vec3(0.0, 80.0, 0.0);
 
 // Black hole: direction from the origin and distance in blocks.
-const float lt_lens_distance = 131072.0;
-const vec3 lt_bh_axis = normalize(vec3(0.86, 0.28, 0.44));
 const vec3 lt_bh_right = normalize(cross(lt_bh_axis, vec3(0.0, 1.0, 0.0)));
 const vec3 lt_bh_up = cross(lt_bh_right, lt_bh_axis);
 

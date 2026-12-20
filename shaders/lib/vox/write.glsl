@@ -6,6 +6,7 @@
 // A block can submit several quads. Max chooses one complete sample, favouring
 // exposed faces, so changing draw order cannot combine unrelated colours.
 layout(r32ui) uniform uimage3D ltVoxelImage;
+layout(r32ui) uniform uimage3D ltPointImage;
 
 void ltVoxelWrite(vec3 pos, vec4 midBlock, int id, vec3 tint, vec2 atlasUV,
                   vec2 lm, sampler2D atlas) {
@@ -28,5 +29,10 @@ void ltVoxelWrite(vec3 pos, vec4 midBlock, int id, vec3 tint, vec2 atlasUV,
               | (levels.x << 16u) | (levels.y << 20u)
               | (kind << 24u) | (top << 29u);
     imageAtomicMax(ltVoxelImage, cell, word);
+    if (LT_POINT_LIGHTS>0.0 && ltPointEmitter(kind)) {
+        ivec3 offset=cell%3;
+        int bit=offset.x+3*offset.y+9*offset.z;
+        imageAtomicOr(ltPointImage,cell/3,1u<<uint(bit));
+    }
 }
 #endif

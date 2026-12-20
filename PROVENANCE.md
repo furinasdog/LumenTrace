@@ -7,3 +7,5 @@ The End sky adapts the LumenTrace project's own 0.2.17 orbital and black-hole ma
 The 0.2.17 history describes a separate overlay targeting Photon. The licensing of that historical version and its upstream dependencies is unchanged. IterationRP is used solely as a visual and benchmark reference outside this repository.
 
 Iris and Voxy names identify interfaces provided by the user's runtime. The rendering code uses a fitted filmic curve, a regular-grid DDA traversal, geometric optics approximations and procedural noise.
+
+The [Lumen performance guide](https://dev.epicgames.com/documentation/unreal-engine/lumen-performance-guide-for-unreal-engine?lang=en-US) informed the separation of cached surface lighting and screen probes. LumenTrace uses its own bounded voxel grids, per-face feedback and short depth gathers in GLSL. No Unreal Engine source or assets are included.

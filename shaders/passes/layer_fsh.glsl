@@ -3,6 +3,9 @@
 uniform sampler2D colortex8,depthtex1,gtexture;
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
+#ifdef LT_REFLECT
+#include "/lib/vox/trace.glsl"
+#endif
 in vec2 ltTex,ltLevel;
 in vec3 ltPos,ltN;
 in vec4 ltColor;
@@ -33,7 +36,19 @@ void main(){
         vec3 ray=normalize(ltPos);
         float f=0.018+0.40*pow(1.0-abs(dot(n,ray)),5.0);
         alpha=ltSat(0.38*alpha+f);
-        value=mix(value,ltSkyFast(reflect(ray,n),sun,day,rain)*ltLevel.y,f/max(alpha,0.001));
+        vec3 direction=reflect(ray,n);
+        vec3 reflected=ltSkyFast(direction,sun,day,rain)*ltLevel.y;
+#ifdef LT_REFLECT
+        vec3 plane=dot(ray,n)>0.0 ? -n:n;
+        mat3 toView=mat3(gbufferModelView);
+        vec4 hit=ltScreenReflection((gbufferModelView*vec4(ltPos,1)).xyz,toView*direction,toView*plane);
+        if(hit.a<0.99 && dot(ltPos,ltPos)<1600.0){
+            vec4 offscreen=ltVoxelReflection(ltPos,plane,direction,sun,day,rain,0.28);
+            reflected=mix(reflected,offscreen.rgb,offscreen.a);
+        }
+        reflected=mix(reflected,hit.rgb,hit.a);
+#endif
+        value=mix(value,reflected,f/max(alpha,0.001));
     }
 #endif
     layer=vec4(value*alpha,alpha);

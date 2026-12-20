@@ -1,6 +1,7 @@
 #ifndef LT_VOX_TRACE
 #define LT_VOX_TRACE
 
+#include "/lib/vox/field.glsl"
 uniform usampler3D ltVoxelSampler;
 
 // All traversal coordinates are in blocks. Camera movement within one block
@@ -94,13 +95,16 @@ uint ltVoxWalk(vec3 origin, vec3 ray, int budget, float reach,
     return 0u;
 }
 
-vec3 ltVoxRadiance(uint word, vec3 face, vec3 sun, float day, float rain) {
+vec3 ltVoxAlbedo(uint word) {
     vec3 tint = vec3((word >> 11u) & 31u, (word >> 5u) & 63u, word & 31u)
               / vec3(31, 63, 31);
+    return tint*tint;
+}
+vec3 ltVoxLit(uint word, vec3 face, vec3 sun, float day, float rain, float visibility, float pointShare) {
     uint kind = (word >> 24u) & 31u;
     float lamp = float((word >> 16u) & 15u) / 15.0;
     float sky = float((word >> 20u) & 15u) / 15.0;
-    float lambert = max(0.0, dot(face, sun));
+    float lambert = max(0.0, dot(face, sun))*visibility;
     vec3 irradiance;
 #ifdef LT_NETHER
     irradiance = vec3(0.13, 0.042, 0.024) * (1.0 + 0.23 * face.y);
@@ -116,12 +120,12 @@ vec3 ltVoxRadiance(uint word, vec3 face, vec3 sun, float day, float rain) {
     irradiance = dome * (upper * sky * sky)
                + vec3(1.85, 1.61, 1.36) * (sunAccess * lambert * day * (1.0 - rain));
 #endif
-    irradiance += vec3(0.62, 0.30, 0.117) * (lamp * lamp * lamp * lamp);
-    vec3 colour = tint * tint * irradiance;
-    if (kind == 11u || kind == 14u) colour += vec3(1.22, 0.55, 0.127);
-    if (kind == 12u) colour += vec3(1.01, 0.92, 0.72);
-    if (kind == 13u) colour += vec3(1.68, 0.34, 0.038);
-    if (kind == 15u) colour += vec3(0.40, 0.065, 0.81);
+    irradiance += vec3(0.62, 0.30, 0.117) * (lamp * lamp * lamp * lamp)*(1.0-0.47*pointShare);
+    vec3 colour = ltVoxAlbedo(word) * irradiance;
+    if (ltPointEmitter(kind) || kind==13u || kind==19u) {
+        float power=kind==13u ? 1.68 : (kind==19u ? 0.81 : 1.22);
+        colour += ltEmitterTint(kind)*power;
+    }
     return colour;
 }
 
@@ -131,7 +135,7 @@ float ltVoxCoverage(vec3 p) {
 }
 
 vec4 ltVoxelReflection(vec3 pos, vec3 normal, vec3 reflectedDir,
-                       vec3 sun, float day, float rain) {
+                       vec3 sun, float day, float rain, float rough) {
     vec3 origin = ltVoxOrigin(pos, normal);
     float weight = ltVoxCoverage(origin);
     if (weight <= 0.0 || dot(normal, reflectedDir) <= 0.0) return vec4(0.0);
@@ -140,10 +144,14 @@ vec4 ltVoxelReflection(vec3 pos, vec3 normal, vec3 reflectedDir,
     uint word = ltVoxWalk(origin, reflectedDir, 42, 24.0, face, t);
     if (word == 0u) return vec4(0.0);
     weight *= ltVoxCoverage(origin + reflectedDir * t) * (1.0 - smoothstep(16.0, 24.0, t));
-    return vec4(ltVoxRadiance(word, face, sun, day, rain), weight);
+    float cone=t*rough*rough;
+    vec3 skyHit=ltVoxLit(word,face,sun,day,rain,1.0,0.0);
+    vec3 rgb=ltSurfaceReturn(origin+reflectedDir*t,face,skyHit,cone*2.0);
+    weight/=1.0+cone*0.67;
+    return vec4(rgb,weight);
 }
 
-vec3 ltVoxelGI(vec3 pos, vec3 normal, vec3 sun, float day, float rain) {
+vec3 ltVoxelGI(ivec2 probe, vec3 pos, vec3 normal, vec3 sun, float day, float rain) {
 #if LT_GI_RAYS == 0
     return vec3(0.0);
 #else
@@ -151,39 +159,25 @@ vec3 ltVoxelGI(vec3 pos, vec3 normal, vec3 sun, float day, float rain) {
     float coverage = ltVoxCoverage(origin);
     if (coverage <= 0.0) return vec3(0.0);
 
-    // Stratify cosine-weighted directions over four frames. A smooth rotation
-    // anchored in world space breaks axis alignment without a new white-noise
-    // pattern at each pixel. The two-ray mode alternates radial strata.
-    vec3 axis = abs(normal.y) < 0.81 ? vec3(0, 1, 0) : vec3(1, 0, 0);
-    vec3 u = normalize(cross(axis, normal));
-    vec3 v = cross(normal, u);
-    vec3 anchor = pos + mod(cameraPosition, 256.0);
-    vec2 coord = (anchor.xz + anchor.y * vec2(1, -1)) * (1.0 / 256.0);
-    float skew = 0.68 * (textureLod(noisetex, coord, 0.0).x - 0.5);
-    // Decorrelate adjacent groups of rays without a second noise texture.
-    // The half-resolution gather averages the offset across neighbouring cells.
-    vec2 seed = floor(anchor.xz * 3.0 + 3.0 * anchor.y * vec2(1.0, -1.0));
-    skew += 0.38 * (fract(dot(seed, vec2(0.7548777,0.5698403))) - 0.5);
-    vec3 tangent = normalize(u + v * skew);
-    vec3 bitangent = cross(normal, tangent);
+    // Sample the whole cosine hemisphere, decorrelating adjacent probes.
+    // An azimuth shared by an entire wall projects silhouettes of voxel
+    // faces onto the receiver even after the final colour is accumulated.
+    vec3 axis = abs(normal.y) < 0.81 ? vec3(0,1,0) : vec3(1,0,0);
+    vec3 tangent = normalize(cross(axis,normal));
+    vec3 bitangent = cross(normal,tangent);
 #ifdef LT_TEMPORAL
-    int phase = frameCounter & 3;
+    vec2 seed = texelFetch(noisetex,probe&ivec2(255),0).xy;
+    vec2 xi = fract(seed+vec2(0.7548777,0.5698403)*float(frameCounter&255));
 #else
-    const int phase = 0;
+    const vec2 xi = vec2(0.13,0.5);
 #endif
-#if LT_GI_RAYS == 2
-    const vec2 rotation[4] = vec2[4](vec2(1,0), vec2(0,1),
-                                     vec2(0.707107,0.707107), vec2(-0.707107,0.707107));
-#else
-    const vec2 rotation[4] = vec2[4](vec2(1,0), vec2(0.707107,0.707107),
-                                     vec2(0.923880,0.382683), vec2(0.382683,0.923880));
-#endif
-    vec2 turn = rotation[phase];
+    float angle=xi.x*6.2831853;
+    vec2 turn=vec2(cos(angle),sin(angle));
     vec3 bounce = vec3(0.0);
     for (int i = 0; i < LT_GI_RAYS; ++i) {
         vec3 plane = tangent * turn.x + bitangent * turn.y;
-        vec2 radial = ((i + phase) & 1) == 0 ? vec2(0.5, 0.866025) : vec2(0.866025, 0.5);
-        vec3 ray = plane * radial.x + normal * radial.y;
+        float radius2=(float(i)+xi.y)/float(LT_GI_RAYS);
+        vec3 ray=plane*sqrt(radius2)+normal*sqrt(1.0-radius2);
 #if LT_GI_RAYS == 2
         turn = -turn;
 #else
@@ -193,7 +187,8 @@ vec3 ltVoxelGI(vec3 pos, vec3 normal, vec3 sun, float day, float rain) {
         float t;
         uint word = ltVoxWalk(origin, ray, 16, 8.0, face, t);
         if (word != 0u) {
-            vec3 source = ltVoxRadiance(word, face, sun, day, rain);
+            vec3 raw=ltVoxLit(word,face,sun,day,rain,1.0,0.0);
+            vec3 source=ltSurfaceReturn(origin+ray*t,face,raw,smoothstep(0.8,3.0,t));
             // Bound very bright hits before reconstruction. Preserve hue
             // and fade out the finite range of the short rays.
             float peak = max(source.r, max(source.g, source.b));

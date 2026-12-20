@@ -7,6 +7,11 @@ out vec2 ltTex,ltLevel;
 out vec3 ltPos,ltN;
 out vec4 ltColor;
 flat out int ltId;
+// Unmapped block entities may carry runtime IDs outside the pack range.
+// Never saturate them to the last entry, which may be emissive.
+int ltBlockMaterial(int raw){
+    return raw>=10001 && raw<=10019 ? raw-10000 : 1;
+}
 void main(){
     gl_Position=ftransform();
     ltPos=(gbufferModelViewInverse*(gl_ModelViewMatrix*gl_Vertex)).xyz;
@@ -16,9 +21,9 @@ void main(){
     ltColor=gl_Color;
     ltId=1;
 #if defined LT_GBUFFERS_TERRAIN || defined LT_GBUFFERS_TERRAIN_SOLID || defined LT_GBUFFERS_TERRAIN_CUTOUT || defined LT_GBUFFERS_WATER
-    ltId=clamp(int(mc_Entity.x)-10000,1,18);
+    ltId=ltBlockMaterial(int(mc_Entity.x));
 #elif defined LT_GBUFFERS_BLOCK || defined LT_GBUFFERS_BLOCK_TRANSLUCENT
-    ltId=clamp(blockEntityId-10000,1,18);
+    ltId=ltBlockMaterial(blockEntityId);
 #elif defined LT_GBUFFERS_ENTITIES || defined LT_GBUFFERS_ENTITIES_GLOWING
     ltId=20;
 #elif defined LT_GBUFFERS_HAND || defined LT_GBUFFERS_HAND_WATER

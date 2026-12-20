@@ -2,33 +2,38 @@
 #include "/lib/shadow.glsl"
 #include "/lib/sky.glsl"
 #include "/lib/vox/trace.glsl"
-uniform sampler2D colortex1,colortex2,colortex3,colortex7;
+uniform sampler2D colortex1,colortex2,colortex3,colortex7,colortex10;
 uniform int heldBlockLightValue,heldBlockLightValue2;
 in vec2 ltUV;
 /* RENDERTARGETS: 8 */
 layout(location=0) out vec4 color;
 
-// Bilateral gathering on a 2x2 footprint. Reject samples in front of a wall
-// or behind the sill before accepting a diffuse return.
-vec3 ltGather(vec2 uv,float range){
-#if LT_GI_RAYS > 0
-    if(range<66.0 && LT_INDIRECT>0.0){
-        vec2 px=uv*vec2(viewWidth,viewHeight)*0.5-0.25;
-        vec2 part=fract(px);
-        ivec2 base=ivec2(floor(px));
-        vec4 accum=vec4(0.0);
-        for(int i=0;i<4;++i){
-            ivec2 d=ivec2(i&1,i>>1);
-            vec4 tap=texelFetch(colortex7,clamp(base+d,ivec2(0),textureSize(colortex7,0)-1),0);
-            vec2 w=mix(1.0-part,part,vec2(d));
-            float dz=abs(tap.w-range)/(0.05+0.009*range);
-            float weight=w.x*w.y/(1.0+dz*dz);
-            accum+=vec4(tap.rgb,1.0)*weight;
-        }
-        return accum.rgb*(LT_INDIRECT/max(0.003,accum.w));
+// A quadratic B-spline covers three probes on each axis. Weights sum to
+// unity on a continuous surface. Remove incompatible normals and depths
+// before normalisation to protect silhouettes and thin geometry.
+vec4 ltGather(vec2 uv,float range,vec3 normal,out float share){
+    share=0.0;
+    if(range>=66.0)return vec4(0.0);
+    vec2 px=uv*vec2(viewWidth,viewHeight)*0.5-0.25;
+    ivec2 base=ivec2(floor(px+0.5));
+    vec2 d=px-vec2(base);
+    vec2 w[3]=vec2[3](0.5*(0.5-d)*(0.5-d),0.75-d*d,0.5*(0.5+d)*(0.5+d));
+    vec4 accum=vec4(0);
+    float total=0.0;
+    for(int i=0;i<9;++i){
+        ivec2 offset=ivec2(i%3,i/3);
+        ivec2 addr=clamp(base+offset-1,ivec2(0),textureSize(colortex7,0)-1);
+        vec4 tap=texelFetch(colortex7,addr,0);
+        vec4 guide=texelFetch(colortex10,addr,0);
+        float agreement=smoothstep(0.62,0.98,dot(ltNormal(guide.xy),normal));
+        float dz=abs(guide.a-range)/(0.042+0.009*range);
+        float weight=w[offset.x].x*w[offset.y].y*agreement*float(guide.a>0.0)/(1.0+dz*dz);
+        accum+=vec4(tap.rgb,guide.b)*weight;
+        share+=tap.a*weight;
+        total+=weight;
     }
-#endif
-    return vec3(0.0);
+    share/=max(0.018,total);
+    return accum/max(0.018,total);
 }
 float ltFixture(int id,vec3 texel,vec2 pbr){
     if(id==8||pbr.y>0.9)return 1.0;
@@ -45,7 +50,7 @@ void main(){
     ivec2 pixel=ivec2(gl_FragCoord.xy);
     vec4 m=texelFetch(colortex3,pixel,0);
     if(m.x<=0.0){
-        color=vec4(ltSky(ray,sun,day,rain),1.0);
+        color=vec4(ltSky(ray,sun,day,rain),0.0);
         return;
     }
     vec4 base=texelFetch(colortex1,pixel,0);
@@ -97,23 +102,45 @@ void main(){
     float nearLamp=pool*pool;
     float lamp=(0.22*pool+0.42*nearLamp)*(1.0-0.42*daylight);
     lamp*=1.0-0.44*rain*daylight*(1.0-0.56*nearLamp);
-    lamp+=0.47*held/(1.0+0.38*range*range);
-    vec3 local=vec3(1.0,0.56,0.27)*lamp*(0.84+0.16*n.y);
-    vec3 indirect=ltGather(ltUV,range)*0.75;
+    float share=0.0;
+    vec4 gathered=lod?vec4(0.0):ltGather(ltUV,range,n,share);
+    // Only subtract energy represented by visible local sources. Held light
+    // and extended emitters still need their own contribution.
+    float carry=0.47*held/(1.0+0.38*range*range);
+    vec3 local=vec3(1.0,0.56,0.27)*(lamp*(1.0-0.47*share)+carry)*(0.84+0.16*n.y);
+    vec3 indirect=gathered.rgb;
+    bool receiver=!plant && id!=4 && id!=21 && !lod;
+    // Contact occlusion only changes indirect light. Thin foliage scatters
+    // across both sides, and a first-person model has its own projection.
+    float contact=receiver ? exp2(-4.25*LT_CONTACT*gathered.a):1.0;
     float aperture=rain*day*smoothstep(0.18,0.64,sky)*(1.0-smoothstep(0.75,0.99,sky));
     local*=mix(1.0,LT_RAIN_LIGHT,aperture);
-    vec3 irradiance=(ambient+local+indirect)*ao+key*direct*mix(0.64,1.0,ao);
-    if(id==7 || id==6)irradiance*=1.0-0.26*(1.0-up)*(1.0-direct)*day;
+#ifdef LT_OVERWORLD
+    // A lightmap describes potential exposure, not direction. Under a roof
+    // the remaining cool hemisphere and a lamp must not replace the sun.
+    float openShade=day*(1.0-rain)*smoothstep(0.72,0.99,sky)
+                    *(1.0-visibility*smoothstep(0.0,0.25,nl))*float(receiver);
+    ambient*=mix(vec3(1),vec3(0.33,0.335,0.435)*(0.74+0.85*up),openShade);
+    // Sky-lit horizontal receivers lose a larger fraction of the dome
+    // near an occluder when there is no direct illumination to fill the gap.
+    contact*=exp2(-7.5*LT_CONTACT*openShade*up*gathered.a);
+    local*=1.0-0.88*openShade;
+    indirect*=1.0-0.44*openShade;
+#endif
+    vec3 diffuse=(ambient+local)*contact+indirect*mix(0.52,1.0,contact);
+    vec3 irradiance=diffuse*ao+key*direct*mix(0.64,1.0,ao);
     // Distinguish a shaded receiver from a view of open land. Exposure
     // belongs to the camera, while the lamp field belongs to the surface.
     float shade=day*(1.0-smoothstep(0.67,0.98,sky))*smoothstep(0.07,0.40,sky);
-    float sheltered=shade*float(!plant && id!=4 && id!=21 && !lod);
+    float sheltered=shade*float(receiver);
     irradiance*=1.0-sheltered*(0.38+0.15*rain)*(1.0-0.55*direct);
     vec3 rgb=a*irradiance;
-    if(id>=11&&id<=15 || id==22){
+    float emitter=0.0;
+    if((id>=11&&id<=15) || id==19 || id==22){
         float hot=smoothstep(0.13,0.70,max(a.r,max(a.g,a.b)));
-        vec3 glow=id==11 ? vec3(2.1,0.98,0.34) : (id==13||id==14?vec3(3.6,2.7,1.2):vec3(2.45));
+        vec3 glow=id==11 ? vec3(1.52,0.46,0.13) : (id==13||id==14?vec3(3.6,2.7,1.2):vec3(2.45));
         rgb+=a*glow*hot;
+        emitter=ltPointEmitter(uint(id)) ? hot:0.0;
     }
     float metal=ltFixture(id,base.rgb,m.zw);
     float rough=m.z>0.0 ? max(0.055,1.0-m.z):mix(0.78,0.43,metal);
@@ -123,10 +150,10 @@ void main(){
         float facing=ltSat(-dot(n,ray));
         float grazing=pow(1.0-facing,5.0);
         vec3 mirror=ltSkyFast(r,sun,day,rain)*env*smoothstep(-0.19,0.48,r.y);
-        mirror+=0.10*(ambient+local+indirect);
+        mirror+=0.13*diffuse;
 #ifdef LT_REFLECT
         if(range<40.0 && (metal>0.05||rough<0.42)){
-            vec4 hit=ltVoxelReflection(p,n,r,sun,day,rain);
+            vec4 hit=ltVoxelReflection(p,n,r,sun,day,rain,rough);
             mirror=mix(mirror,hit.rgb,hit.a);
         }
 #endif
@@ -134,12 +161,12 @@ void main(){
         float highlight=pow(ltSat(dot(h,n)),mix(280.0,13.0,rough))*direct;
         float gloss=0.025+0.048*wet+0.15*grazing;
         vec3 reflected=mirror*(1.0-0.65*rough)+highlight*key;
-        // A vertical latch reflects the shaded porch, its bevel sees the sky.
+        // Weight the open sky by the elevation of the reflected direction.
         // Reduce diffuse energy before both GI and specular are combined.
         float skyView=smoothstep(0.02,0.62,r.y);
         vec3 metalTint=mix(vec3(0.18),a,0.78);
-        vec3 hardware=0.082*rgb+(0.12+0.26*skyView+0.32*grazing)*metalTint*reflected;
-        hardware+=metalTint*(0.028+0.11*up)*(ambient+indirect+local);
+        vec3 hardware=0.082*rgb+(0.13+0.30*skyView+0.32*grazing)*metalTint*reflected;
+        hardware+=metalTint*(0.028+0.11*up)*diffuse;
         rgb=mix(rgb+gloss*reflected,LT_HARDWARE*hardware,metal);
     }
 #ifdef LT_OVERWORLD
@@ -149,9 +176,9 @@ void main(){
     float openPath=max(observedSky,smoothstep(0.04,0.65,sky));
     float veil=mix(smoothstep(0.43,0.93,sky),openPath,smoothstep(8.0,42.0,range));
     float air=0.83*rain*day*veil*(1.0-exp(-0.0044*max(0.0,range-5.0)));
-    rgb=mix(rgb,vec3(0.31,0.35,0.42),air);
+    rgb=mix(rgb,vec3(0.38,0.44,0.54),air);
 #elif defined LT_NETHER
     rgb=mix(rgb,ltSkyFast(ray,sun,day,rain),1.0-exp(-range*0.014));
 #endif
-    color=vec4(max(rgb,vec3(0.0)),1.0);
+    color=vec4(max(rgb,vec3(0.0)),emitter);
 }

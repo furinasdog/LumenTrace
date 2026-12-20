@@ -44,9 +44,39 @@ float ltWaterBorder(vec2 uv) {
     return smoothstep(0.002, 0.041, min(a.x, a.y));
 }
 
+#if LT_WATER_STEPS > 0
+#ifndef LT_COMPOSITE
+uniform sampler2D colortex3;
+#endif
+
+// Work in positive view depth. Distant terrain may have no native depth;
+// the Voxy opaque pass records its own view depth in the material buffer.
+// Never interpolate these samples across the silhouette of a nearby bank.
+float ltReflectionZ(vec2 uv) {
+    ivec2 pixel = ivec2(uv * vec2(viewWidth, viewHeight));
+    float d = texelFetch(depthtex1, pixel, 0).r;
+    if (d < 1.0) return -ltWaterView(uv, d).z;
+    float farZ = texelFetch(colortex3, pixel, 0).r;
+    return farZ > 0.0 ? farZ : 1e8;
+}
+
+// A finite reflection footprint suppresses isolated bright or dark texels.
+// Filter the reflection only. Refraction and the solar glints stay sharp.
+vec3 ltReflectionSample(vec2 uv, float travel) {
+    vec2 spread = vec2(clamp(0.30 + 0.009 * travel, 0.30, 0.93))
+                / vec2(viewWidth, viewHeight);
+    vec2 a = spread * vec2(0.91, 0.41);
+    vec2 b = spread * vec2(-0.41, 0.91);
+    return 0.25 * (textureLod(colortex8, uv + a, 0.0).rgb
+                 + textureLod(colortex8, uv - a, 0.0).rgb
+                 + textureLod(colortex8, uv + b, 0.0).rgb
+                 + textureLod(colortex8, uv - b, 0.0).rgb);
+}
+#endif
+
 // Project the ray once in homogeneous coordinates. Bracket the first
 // crossing in increasing view-space intervals and refine only a hit.
-vec4 ltWaterTrace(vec3 origin, vec3 direction, vec3 plane) {
+vec4 ltScreenReflection(vec3 origin, vec3 direction, vec3 plane) {
 #if LT_WATER_STEPS > 0
     vec4 start = gbufferProjection * vec4(origin, 1.0);
     vec4 delta = gbufferProjection * vec4(direction, 0.0);
@@ -54,20 +84,22 @@ vec4 ltWaterTrace(vec3 origin, vec3 direction, vec3 plane) {
     float ratio = pow(1.0 + min(66.0 + 3.0 * start.w, 260.0) / scale,
                       1.0 / float(LT_WATER_STEPS));
     float lo = 0.0;
+    bool inFront = true;
     for (int i = 0; i < LT_WATER_STEPS; ++i) {
         float hi = (lo + scale) * ratio - scale;
         vec4 probe = start + hi * delta;
         if (probe.w <= 0.05 || any(greaterThanEqual(abs(probe.xy), vec2(probe.w)))) break;
         vec2 uv = probe.xy * (0.5 / probe.w) + 0.5;
-        float depth = textureLod(depthtex1, uv, 0.0).r;
-        if (depth < 1.0 && (depth * 2.0 - 1.0) * probe.w < probe.z) {
-            float width = hi - lo;
+        float depth = ltReflectionZ(uv);
+        bool behind = depth < probe.w;
+        if (behind && inFront) {
+            float endStep = hi;
             for (int j = 0; j < 4; ++j) {
                 float mid = 0.5 * (lo + hi);
                 vec4 c = start + mid * delta;
                 vec2 at = c.xy * (0.5 / c.w) + 0.5;
-                float candidate = textureLod(depthtex1, at, 0.0).r;
-                if (candidate < 1.0 && (candidate * 2.0 - 1.0) * c.w < c.z) {
+                float candidate = ltReflectionZ(at);
+                if (candidate < c.w) {
                     hi = mid;
                     uv = at;
                     depth = candidate;
@@ -75,18 +107,19 @@ vec4 ltWaterTrace(vec3 origin, vec3 direction, vec3 plane) {
                     lo = mid;
                 }
             }
-            vec3 hit = ltWaterView(uv, depth);
-            float zError = hit.z - (origin.z + hi * direction.z);
-            float thickness = 0.26 + 0.012 * (-hit.z) + 0.10 * width;
-            // Reject nearer objects crossing the screen, and anything on
-            // the opposite side of the actual water plane.
+            vec3 probePos = origin + hi * direction;
+            vec3 hit = probePos * (depth / -probePos.z);
+            float zError = -probePos.z - depth;
+            float thickness = 0.21 + 0.011 * depth + 1.15 * (hi - lo);
             float trust = (1.0 - smoothstep(thickness, 2.0 * thickness, zError))
                         * smoothstep(-0.045, 0.075, dot(hit - origin, plane))
                         * ltWaterBorder(uv);
-            if (trust > 0.001)
-                return vec4(textureLod(colortex8, uv, 0.0).rgb, trust);
-            break;
+            if (trust > 0.001) return vec4(ltReflectionSample(uv, hi), trust);
+            // A foreground silhouette is a gap in the depth field. Resume
+            // after it without refining every sample inside that silhouette.
+            hi = endStep;
         }
+        inFront = !behind;
         lo = hi;
     }
 #endif
@@ -157,7 +190,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     }
     vec4 ssr = vec4(0.0);
     if (fresnel > 0.025) {
-        ssr = ltWaterTrace(view, toView * reflection, planeView);
+        ssr = ltScreenReflection(view, toView * reflection, planeView);
         ssr.a *= smoothstep(0.025, 0.055, fresnel);
     }
     vec3 environment = vec3(0.0);

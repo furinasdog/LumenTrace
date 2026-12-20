@@ -7,12 +7,15 @@ in vec2 ltUV;
 const int R16F = 33325;
 const int colortex9Format = R16F;
 const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
-/* RENDERTARGETS: 5 */
+/* RENDERTARGETS: 5,11 */
+layout(location=1) out vec4 lightSeed;
 layout(location=0) out vec4 result;
 const int RGBA16F = 34842;
 const int RGBA8 = 32856;
 const int colortex8Format = RGBA16F;
 const int colortex1Format = RGBA8;
+const int colortex10Format = RGBA16F;
+const int colortex11Format = RGBA8;
 const int colortex2Format = RGBA8;
 const int colortex3Format = RGBA16F;
 const int colortex4Format = RGBA16F;
@@ -29,11 +32,19 @@ vec3 ltCombined(ivec2 p){
 }
 void main(){
     ivec2 xy=ivec2(gl_FragCoord.xy);
-    vec3 rgb=ltCombined(xy);
+    vec4 lit=texelFetch(colortex8,xy,0);
+    vec4 overlay=texelFetch(colortex4,xy,0);
+    vec3 rgb=lit.rgb*(1.0-overlay.a)+overlay.rgb;
+    // Use actual visible radiance and transmittance. Sky and white surfaces
+    // cannot feed this lens term. Normalise bright cores without losing hue.
+    float peak=max(lit.r,max(lit.g,lit.b));
+    float seed=lit.a*(1.0-overlay.a)*smoothstep(0.15,0.95,peak);
+    lightSeed=vec4(lit.rgb*(seed/max(1.0,peak)),1.0);
     float d=texelFetch(colortex3,xy,0).r;
     float waterDepth=texelFetch(colortex9,xy,0).r;
     bool distantWater=waterDepth>1.0;
     if(distantWater){
+        lightSeed=vec4(0);
         vec4 glass=texelFetch(colortex4,xy,0);
         vec3 rd=ltViewRay(ltUV);
         float distanceToLayer=waterDepth/max(0.05,-(mat3(gbufferModelView)*rd).z);
