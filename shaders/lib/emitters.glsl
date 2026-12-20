@@ -3,6 +3,9 @@
 bool ltPointEmitter(uint kind){
     return kind==11u || kind==12u || kind==14u || kind==15u;
 }
+vec3 ltPointOffset(uint kind){
+    return vec3(0.5,kind==11u ? 0.40:0.5,0.5);
+}
 // Colours are linear. A portal and a lava surface emit over an area
 // and do not inject a point at every block of their volume.
 vec3 ltEmitterTint(uint kind){

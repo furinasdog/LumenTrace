@@ -28,7 +28,7 @@ vec3 ltPointLight(vec3 p, vec3 normal, float block, float day, float sky,
             ivec3 cell=key*3+ivec3(b%3,(b/3)%3,b/9);
             uint kind=(texelFetch(ltVoxelSampler,cell,0).r>>24u)&31u;
             if(!ltPointEmitter(kind))continue;
-            vec3 delta=vec3(cell)+vec3(0.5,kind==11u ? 0.40:0.5,0.5)-origin;
+            vec3 delta=vec3(cell)+ltPointOffset(kind)-origin;
             float d2=dot(delta,delta);
             float cosine=dot(normal,delta);
             if (d2>=8.41 || cosine<=0.0 || d2<0.002) continue;

@@ -145,8 +145,23 @@ vec4 ltVoxelReflection(vec3 pos, vec3 normal, vec3 reflectedDir,
     if (word == 0u) return vec4(0.0);
     weight *= ltVoxCoverage(origin + reflectedDir * t) * (1.0 - smoothstep(16.0, 24.0, t));
     float cone=t*rough*rough;
+    vec3 hit=origin+reflectedDir*t;
+    uint kind=(word>>24u)&31u;
+    if(ltPointEmitter(kind)){
+        // A voxel bounds a light, but that whole cube is not a luminous
+        // surface. Intersect the reflected lobe with a finite emitter. As
+        // roughness broadens the lobe, its integrated energy stays bounded.
+        vec3 toLight=floor(hit-0.004*face)+ltPointOffset(kind)-origin;
+        float along=dot(toLight,reflectedDir);
+        vec3 miss=toLight-reflectedDir*along;
+        float r2=dot(miss,miss);
+        float variance=0.036+0.19*cone*cone;
+        float kernel=exp(-0.5*r2/variance)*(0.036/variance);
+        float support=1.0-smoothstep(0.052,0.155,r2);
+        return vec4(1.55*ltEmitterTint(kind),weight*kernel*support);
+    }
     vec3 skyHit=ltVoxLit(word,face,sun,day,rain,1.0,0.0);
-    vec3 rgb=ltSurfaceReturn(origin+reflectedDir*t,face,skyHit,cone*2.0);
+    vec3 rgb=ltSurfaceReturn(hit,face,skyHit,cone*2.0);
     weight/=1.0+cone*0.67;
     return vec4(rgb,weight);
 }
