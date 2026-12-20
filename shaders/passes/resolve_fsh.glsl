@@ -1,0 +1,76 @@
+#include "/lib/common.glsl"
+uniform sampler2D colortex8,colortex3,colortex4,colortex5;
+uniform sampler2D colortex9,depthtex1;
+#include "/lib/sky.glsl"
+#include "/lib/water.glsl"
+in vec2 ltUV;
+const int R16F = 33325;
+const int colortex9Format = R16F;
+const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
+/* RENDERTARGETS: 5 */
+layout(location=0) out vec4 result;
+const int RGBA16F = 34842;
+const int RGBA8 = 32856;
+const int colortex8Format = RGBA16F;
+const int colortex1Format = RGBA8;
+const int colortex2Format = RGBA8;
+const int colortex3Format = RGBA16F;
+const int colortex4Format = RGBA16F;
+const int colortex5Format = RGBA16F;
+const int colortex6Format = RGBA16F;
+const int colortex7Format = RGBA16F;
+const bool colortex5Clear = false;
+const bool colortex6Clear = false;
+const vec4 colortex3ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
+const vec4 colortex4ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
+vec3 ltCombined(ivec2 p){
+    vec4 translucent=texelFetch(colortex4,p,0);
+    return texelFetch(colortex8,p,0).rgb*(1.0-translucent.a)+translucent.rgb;
+}
+void main(){
+    ivec2 xy=ivec2(gl_FragCoord.xy);
+    vec3 rgb=ltCombined(xy);
+    float d=texelFetch(colortex3,xy,0).r;
+    float waterDepth=texelFetch(colortex9,xy,0).r;
+    bool distantWater=waterDepth>1.0;
+    if(distantWater){
+        vec4 glass=texelFetch(colortex4,xy,0);
+        vec3 rd=ltViewRay(ltUV);
+        float distanceToLayer=waterDepth/max(0.05,-(mat3(gbufferModelView)*rd).z);
+        vec3 s=ltSolar();
+        vec3 surface=ltWater(rd*distanceToLayer,vec3(0,1,0),ltUV,s,ltDay(s),ltRain(),
+                             0.98,0.90,vec3(0.26,0.45,0.89));
+        rgb=glass.rgb+surface*(1.0-glass.a);
+        d=distanceToLayer;
+    }
+#ifdef LT_TEMPORAL
+    vec3 view=ltViewRay(ltUV);
+    vec3 prevPoint=view*max(d,1.0)+(cameraPosition-previousCameraPosition);
+    vec4 clip=gbufferPreviousProjection*gbufferPreviousModelView*
+              (d>0.0?vec4(prevPoint,1.0):vec4(view,0.0));
+    vec2 old=clip.xy*0.5/max(clip.w,0.0001)+0.5;
+    if(!distantWater&&frameCounter>1&&all(lessThan(abs(old-0.5),vec2(0.4999)))){
+        vec4 history=textureLod(colortex5,old,0.0);
+        float delta=abs(history.w-(d==0.0 ? 0.0:length(prevPoint)));
+        if(delta<0.08+0.012*d && !any(isnan(history.rgb)) && !any(isinf(history.rgb))){
+            vec3 lo=rgb, hi=rgb;
+            for(int axis=0;axis<4;++axis){
+                ivec2 tap=ivec2(1-(axis&1),axis&1)*(axis<2?1:-1);
+                vec3 c=ltCombined(clamp(xy+tap,ivec2(0),textureSize(colortex8,0)-1));
+                lo=min(lo,c); hi=max(hi,c);
+            }
+            float motion=length((old-ltUV)*vec2(viewWidth,viewHeight));
+            float opacity=texelFetch(colortex4,xy,0).a;
+            float weight=mix(0.81,0.36,smoothstep(0.05,6.0,motion))*(1.0-0.65*opacity);
+            vec3 slack=vec3(0.0025)+0.065*rgb;
+            rgb=mix(rgb,clamp(history.rgb,lo-slack,hi+slack),weight);
+        }
+    }
+#endif
+    if(isEyeInWater==1){
+        float path=d>0.01?min(d,128.0):80.0;
+        vec3 transmission=exp(-path*vec3(0.125,0.060,0.038));
+        rgb=mix(vec3(0.012,0.095,0.144)*(0.08+ltDay(ltSolar())),rgb,transmission);
+    }
+    result=vec4(clamp(rgb,vec3(0.0),vec3(128.0)),min(64000.0,d));
+}

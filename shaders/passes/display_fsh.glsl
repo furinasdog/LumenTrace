@@ -1,0 +1,25 @@
+#include "/lib/common.glsl"
+uniform sampler2D colortex5,colortex6;
+in vec2 ltUV;
+layout(location=0) out vec4 displayColor;
+vec3 ltTone(vec3 x){
+    vec3 a=x*(2.51*x+0.03);
+    vec3 b=x*(2.43*x+0.59)+0.14;
+    return clamp(a/b,0.0,1.0);
+}
+void main(){
+    vec3 rgb=textureLod(colortex5,ltUV,0.0).rgb;
+    float exposure=texelFetch(colortex6,ivec2(0),0).r*LT_EXPOSURE;
+    if(LT_GLOW>0.001){
+        vec3 nearBlur=textureLod(colortex5,ltUV,3.5).rgb;
+        vec3 farBlur=textureLod(colortex5,ltUV,5.75).rgb;
+        vec3 glow=mix(nearBlur,farBlur,0.4);
+        float y=dot(glow,ltLuma)*exposure;
+        rgb+=max(glow-rgb*0.55,vec3(0.0))*LT_GLOW*(0.058+0.26*smoothstep(0.10,1.2,y));
+    }
+    vec3 mapped=ltTone(rgb*exposure*vec3(1.035,1.0,0.969));
+    mapped=mix(vec3(dot(mapped,ltLuma)),mapped,0.97-0.115*ltRain());
+    mapped*=1.0-0.83*ltSat(blindness+darknessFactor);
+    float dither=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00583))))-0.5;
+    displayColor=vec4(pow(max(mapped,vec3(0.0)),vec3(1.0/2.2))+dither/255.0,1.0);
+}

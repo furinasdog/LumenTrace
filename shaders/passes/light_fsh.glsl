@@ -1,0 +1,157 @@
+#include "/lib/common.glsl"
+#include "/lib/shadow.glsl"
+#include "/lib/sky.glsl"
+#include "/lib/vox/trace.glsl"
+uniform sampler2D colortex1,colortex2,colortex3,colortex7;
+uniform int heldBlockLightValue,heldBlockLightValue2;
+in vec2 ltUV;
+/* RENDERTARGETS: 8 */
+layout(location=0) out vec4 color;
+
+// Bilateral gathering on a 2x2 footprint. Reject samples in front of a wall
+// or behind the sill before accepting a diffuse return.
+vec3 ltGather(vec2 uv,float range){
+#if LT_GI_RAYS > 0
+    if(range<66.0 && LT_INDIRECT>0.0){
+        vec2 px=uv*vec2(viewWidth,viewHeight)*0.5-0.25;
+        vec2 part=fract(px);
+        ivec2 base=ivec2(floor(px));
+        vec4 accum=vec4(0.0);
+        for(int i=0;i<4;++i){
+            ivec2 d=ivec2(i&1,i>>1);
+            vec4 tap=texelFetch(colortex7,clamp(base+d,ivec2(0),textureSize(colortex7,0)-1),0);
+            vec2 w=mix(1.0-part,part,vec2(d));
+            float dz=abs(tap.w-range)/(0.05+0.009*range);
+            float weight=w.x*w.y/(1.0+dz*dz);
+            accum+=vec4(tap.rgb,1.0)*weight;
+        }
+        return accum.rgb*(LT_INDIRECT/max(0.003,accum.w));
+    }
+#endif
+    return vec3(0.0);
+}
+float ltFixture(int id,vec3 texel,vec2 pbr){
+    if(id==8||pbr.y>0.9)return 1.0;
+    if(id!=7 || pbr.y>0.0)return 0.0;
+    // The native chest atlas bakes bright hardware and wood in one texture.
+    // Only neutral texels above the dark band should behave as conductors.
+    float hi=max(texel.r,max(texel.g,texel.b));
+    float chroma=hi-min(texel.r,min(texel.g,texel.b));
+    return smoothstep(0.16,0.36,hi)*(1.0-smoothstep(0.09,0.22,chroma/max(hi,0.01)));
+}
+void main(){
+    vec3 sun=ltSolar(), ray=ltViewRay(ltUV);
+    float day=ltDay(sun), rain=ltRain();
+    ivec2 pixel=ivec2(gl_FragCoord.xy);
+    vec4 m=texelFetch(colortex3,pixel,0);
+    if(m.x<=0.0){
+        color=vec4(ltSky(ray,sun,day,rain),1.0);
+        return;
+    }
+    vec4 base=texelFetch(colortex1,pixel,0);
+    vec4 data=texelFetch(colortex2,pixel,0);
+    int id=int(base.a*255.0+0.5);
+    bool lod=id>=32;
+    if(lod)id-=32;
+    float range=min(lod ? m.x/max(0.05,-(mat3(gbufferModelView)*ray).z) : m.x,8000.0);
+    vec3 p=ray*range;
+    vec3 n=ltNormal(data.xy);
+    float block=data.z, sky=data.w;
+    float up=max(n.y,0.0);
+    float env=sky*sky;
+    bool plant=id==2||id==3;
+    float ao=m.y;
+    vec3 a=pow(max(base.rgb,vec3(0.0)),vec3(2.16));
+    vec3 l=sun.y>0.0?sun:-sun;
+    float nl=max(dot(l,n),0.0);
+    if(plant)nl=mix(nl,0.44+0.42*abs(dot(l,n)),id==2?0.84:0.58);
+    if(id==4||plant){
+        a=mix(a,vec3(dot(a,ltLuma)),0.045+0.20*rain);
+        a*=vec3(1.03,1.0,0.94);
+    }
+    if(lod){
+        a*=mix(0.90,0.66,float(id==3));
+        a=mix(a,vec3(dot(a,ltLuma)),0.11);
+    }
+    float visibility=nl>0.0&&rain<0.996&&!lod ? ltVisible(p,n,sky):smoothstep(0.75,0.985,sky);
+    float direct=visibility*nl*(1.0-rain)*(1.0-0.87*rain);
+    vec3 key=mix(vec3(0.042,0.063,0.114),mix(vec3(2.12,1.08,0.52),vec3(1.97,1.82,1.60),smoothstep(0.12,0.65,sun.y)),day);
+    float dome=env*(0.49+0.38*up+0.14*n.y);
+    vec3 ambient=mix(vec3(0.019,0.030,0.057),vec3(0.305,0.383,0.506),day)*dome;
+    // Cloud cover dims the source but widens the sky hemisphere.
+    ambient=mix(ambient,vec3(0.245,0.28,0.34)*dome*day+ambient*0.3,rain);
+    ambient+=vec3(0.049,0.044,0.041)*day*sky*(1.0-up)*(1.0-0.55*rain);
+    ambient+=vec3(0.0022,0.0024,0.0031)+nightVision*0.24;
+#ifdef LT_END
+    ambient=vec3(0.16,0.15,0.14)*(0.65+0.33*up);
+    key=vec3(3.2,3.06,2.55);
+#elif defined LT_NETHER
+    ambient=vec3(0.145,0.054,0.034)*(1.05-0.32*n.y);
+    key=vec3(0.0);
+#endif
+    // A sheltered lamp has a continuous pool in either weather. Its energy
+    // never returns to night level as the last solar shadows disappear.
+    float daylight=day*smoothstep(0.06,0.53,sky);
+    float held=float(max(heldBlockLightValue,heldBlockLightValue2))/15.0;
+    float pool=block*block*block*block;
+    float nearLamp=pool*pool;
+    float lamp=(0.22*pool+0.42*nearLamp)*(1.0-0.42*daylight);
+    lamp*=1.0-0.44*rain*daylight*(1.0-0.56*nearLamp);
+    lamp+=0.47*held/(1.0+0.38*range*range);
+    vec3 local=vec3(1.0,0.56,0.27)*lamp*(0.84+0.16*n.y);
+    vec3 indirect=ltGather(ltUV,range)*0.75;
+    float aperture=rain*day*smoothstep(0.18,0.64,sky)*(1.0-smoothstep(0.75,0.99,sky));
+    local*=mix(1.0,LT_RAIN_LIGHT,aperture);
+    vec3 irradiance=(ambient+local+indirect)*ao+key*direct*mix(0.64,1.0,ao);
+    if(id==7 || id==6)irradiance*=1.0-0.26*(1.0-up)*(1.0-direct)*day;
+    // Distinguish a shaded receiver from a view of open land. Exposure
+    // belongs to the camera, while the lamp field belongs to the surface.
+    float shade=day*(1.0-smoothstep(0.67,0.98,sky))*smoothstep(0.07,0.40,sky);
+    float sheltered=shade*float(!plant && id!=4 && id!=21 && !lod);
+    irradiance*=1.0-sheltered*(0.38+0.15*rain)*(1.0-0.55*direct);
+    vec3 rgb=a*irradiance;
+    if(id>=11&&id<=15 || id==22){
+        float hot=smoothstep(0.13,0.70,max(a.r,max(a.g,a.b)));
+        vec3 glow=id==11 ? vec3(2.1,0.98,0.34) : (id==13||id==14?vec3(3.6,2.7,1.2):vec3(2.45));
+        rgb+=a*glow*hot;
+    }
+    float metal=ltFixture(id,base.rgb,m.zw);
+    float rough=m.z>0.0 ? max(0.055,1.0-m.z):mix(0.78,0.43,metal);
+    float wet=rain*smoothstep(0.85,0.994,sky)*up*float(!plant);
+    if(metal>0.001 || m.z>0.35 || wet>0.08){
+        vec3 r=reflect(ray,n);
+        float facing=ltSat(-dot(n,ray));
+        float grazing=pow(1.0-facing,5.0);
+        vec3 mirror=ltSkyFast(r,sun,day,rain)*env*smoothstep(-0.19,0.48,r.y);
+        mirror+=0.10*(ambient+local+indirect);
+#ifdef LT_REFLECT
+        if(range<40.0 && (metal>0.05||rough<0.42)){
+            vec4 hit=ltVoxelReflection(p,n,r,sun,day,rain);
+            mirror=mix(mirror,hit.rgb,hit.a);
+        }
+#endif
+        vec3 h=normalize(l-ray);
+        float highlight=pow(ltSat(dot(h,n)),mix(280.0,13.0,rough))*direct;
+        float gloss=0.025+0.048*wet+0.15*grazing;
+        vec3 reflected=mirror*(1.0-0.65*rough)+highlight*key;
+        // A vertical latch reflects the shaded porch, its bevel sees the sky.
+        // Reduce diffuse energy before both GI and specular are combined.
+        float skyView=smoothstep(0.02,0.62,r.y);
+        vec3 metalTint=mix(vec3(0.18),a,0.78);
+        vec3 hardware=0.082*rgb+(0.12+0.26*skyView+0.32*grazing)*metalTint*reflected;
+        hardware+=metalTint*(0.028+0.11*up)*(ambient+indirect+local);
+        rgb=mix(rgb+gloss*reflected,LT_HARDWARE*hardware,metal);
+    }
+#ifdef LT_OVERWORLD
+    // The air path to a dark hillside is still wet. Use the viewer and
+    // the far terrain as evidence of open air, not just the endpoint.
+    float observedSky=smoothstep(0.16,0.80,float(eyeBrightnessSmooth.y)/240.0);
+    float openPath=max(observedSky,smoothstep(0.04,0.65,sky));
+    float veil=mix(smoothstep(0.43,0.93,sky),openPath,smoothstep(8.0,42.0,range));
+    float air=0.83*rain*day*veil*(1.0-exp(-0.0044*max(0.0,range-5.0)));
+    rgb=mix(rgb,vec3(0.31,0.35,0.42),air);
+#elif defined LT_NETHER
+    rgb=mix(rgb,ltSkyFast(ray,sun,day,rain),1.0-exp(-range*0.014));
+#endif
+    color=vec4(max(rgb,vec3(0.0)),1.0);
+}

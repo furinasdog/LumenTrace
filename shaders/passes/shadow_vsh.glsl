@@ -1,0 +1,20 @@
+#include "/lib/common.glsl"
+uniform mat4 shadowModelViewInverse;
+uniform sampler2D gtexture;
+in vec4 mc_Entity;
+in vec4 at_midBlock;
+in vec2 mc_midTexCoord;
+out vec2 ltTex;
+flat out int ltId;
+#include "/lib/vox/write.glsl"
+void main(){
+    vec4 lightSpace=gl_ModelViewMatrix*gl_Vertex;
+    vec3 pos=(shadowModelViewInverse*lightSpace).xyz;
+    ltId=int(mc_Entity.x)-10000;
+    vec2 lm=clamp(((gl_TextureMatrix[1]*gl_MultiTexCoord1).xy-0.03125)*(16.0/15.0),0.0,1.0);
+    ltTex=(gl_TextureMatrix[0]*gl_MultiTexCoord0).xy;
+    if (ltId>=1 && ltId<=18 || mc_Entity.x==0.0 || mc_Entity.x==-1.0)
+        ltVoxelWrite(pos, at_midBlock, max(1,ltId), gl_Color.rgb, mc_midTexCoord.xy, lm, gtexture);
+    gl_Position=gl_ProjectionMatrix*lightSpace;
+    gl_Position.xyz=ltWarp(gl_Position.xyz);
+}

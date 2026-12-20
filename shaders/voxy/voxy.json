@@ -1,0 +1,8 @@
+{
+ "version":1,
+ "uniforms":["rainStrength","sunPosition","gbufferModelViewInverse"],
+ "samplers":[],
+ "opaqueDrawBuffers":[1,2,3],
+ "translucentDrawBuffers":[4,9],
+ "blending":{"-1":"off","0":"ONE ONE_MINUS_SRC_ALPHA ONE ONE_MINUS_SRC_ALPHA"}
+}
