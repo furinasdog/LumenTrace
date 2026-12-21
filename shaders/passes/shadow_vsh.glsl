@@ -1,6 +1,9 @@
 #include "/lib/common.glsl"
 uniform mat4 shadowModelViewInverse;
 uniform sampler2D gtexture;
+#ifndef LT_BLOCK_SHADOWS
+uniform int blockEntityId;
+#endif
 in vec4 mc_Entity;
 in vec4 at_midBlock;
 in vec2 mc_midTexCoord;
@@ -11,6 +14,12 @@ void main(){
     vec4 lightSpace=gl_ModelViewMatrix*gl_Vertex;
     vec3 pos=(shadowModelViewInverse*lightSpace).xyz;
     ltId=int(mc_Entity.x)-10000;
+#ifndef LT_BLOCK_SHADOWS
+    // Iris can still submit luminous block entities in the reduced pass.
+    // Their material may be supplied as a uniform instead of a vertex ID.
+    int emitterId=blockEntityId-10000;
+    if ((ltId<1 || ltId>19) && ltPointEmitter(uint(emitterId))) ltId=emitterId;
+#endif
     vec2 lm=clamp(((gl_TextureMatrix[1]*gl_MultiTexCoord1).xy-0.03125)*(16.0/15.0),0.0,1.0);
     ltTex=(gl_TextureMatrix[0]*gl_MultiTexCoord0).xy;
     if (ltId>=1 && ltId<=19 || mc_Entity.x==0.0 || mc_Entity.x==-1.0)

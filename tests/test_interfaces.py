@@ -36,6 +36,16 @@ class InterfaceTests(unittest.TestCase):
             self.assertRegex(resolve, rf"texelFetch\(colortex{depth},")
             self.assertNotIn(0, writes)
 
+    def test_block_shadow_profiles(self):
+        key = "LT_BLOCK_SHADOWS"
+        profiles = validate.profile_options(self.files)
+        self.assertIn("#define " + key, self.files[validate.CONFIG].decode().splitlines())
+        for name, enabled in (("FAST", False), ("BALANCED", True), ("QUALITY", True)):
+            self.assertIs(profiles[name][key], enabled)
+        props = self.files["shaders/shaders.properties"].decode()
+        self.assertIn("#ifdef LT_BLOCK_SHADOWS\nshadowBlockEntities = true\n#else\n"
+                      "shadowBlockEntities = false\nshadowLightBlockEntities = true\n#endif", props)
+
     def test_menu_has_translations_and_live_options(self):
         props = self.files["shaders/shaders.properties"].decode()
         screens = dict(re.findall(r"^screen\.(\w+)\s*=\s*(.+)$", props, re.M))

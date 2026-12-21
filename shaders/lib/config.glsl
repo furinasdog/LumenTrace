@@ -11,6 +11,7 @@
 #define LT_CONTACT 1.0 // [0.0 0.5 0.75 1.0 1.25 1.5]
 #define LT_POINT_LIGHTS 1.0 // [0.0 0.5 0.75 1.0 1.25 1.5]
 #define LT_LAMP_HALO 1.0 // [0.0 0.5 0.75 1.0 1.25 1.5]
+#define LT_BLOCK_SHADOWS
 #define LT_REFLECT
 #define LT_TEMPORAL
 const int shadowMapResolution = 2048; // [1024 1536 2048 3072 4096]

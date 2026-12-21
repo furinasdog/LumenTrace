@@ -58,8 +58,8 @@ void main(){
     int id=int(base.a*255.0+0.5);
     bool lod=id>=32;
     if(lod)id-=32;
-    float range=min(lod ? m.x/max(0.05,-(mat3(gbufferModelView)*ray).z) : m.x,8000.0);
-    vec3 p=ray*range;
+    float range=lod ? ltDistance(ray,m.x):m.x;
+    vec3 p=ltEye()+ray*range;
     vec3 n=ltNormal(data.xy);
     float block=data.z, sky=data.w;
     float up=max(n.y,0.0);
@@ -74,11 +74,24 @@ void main(){
         a=mix(a,vec3(dot(a,ltLuma)),0.045+0.20*rain);
         a*=vec3(1.03,1.0,0.94);
     }
+    // A canopy is a collection of thin surfaces. Blend toward its mean
+    // transmittance as texels become smaller than a pixel. Limit only
+    // the most chromatic leaves, retaining colour in pastel blossoms.
+    if(id==3){
+        float peak=max(a.r,max(a.g,a.b));
+        float chroma=(peak-min(a.r,min(a.g,a.b)))/max(peak,0.001);
+        float dense=smoothstep(0.68,0.99,chroma);
+        a=mix(a,vec3(dot(a,ltLuma)),0.12*dense);
+        a/=1.0+0.36*dense*peak;
+    }
     if(lod){
-        a*=mix(0.90,0.66,float(id==3));
-        a=mix(a,vec3(dot(a,ltLuma)),0.11);
+        a*=mix(0.87,0.60,float(id==3));
+        a=mix(a,vec3(dot(a,ltLuma)),0.095);
     }
     float visibility=nl>0.0&&rain<0.996&&!lod ? ltVisible(p,n,sky):smoothstep(0.75,0.985,sky);
+    // Coarse faces omit gaps, limb shadows and occluded leaf layers.
+    // Fade the direct component toward their average visible fraction.
+    if(lod)visibility*=mix(0.84,0.66,float(plant));
     float direct=visibility*nl*(1.0-rain)*(1.0-0.87*rain);
     vec3 key=mix(vec3(0.042,0.063,0.114),mix(vec3(2.12,1.08,0.52),vec3(1.97,1.82,1.60),smoothstep(0.12,0.65,sun.y)),day);
     float dome=env*(0.49+0.38*up+0.14*n.y);
@@ -91,7 +104,7 @@ void main(){
     ambient=vec3(0.16,0.15,0.14)*(0.65+0.33*up);
     key=vec3(3.2,3.06,2.55);
 #elif defined LT_NETHER
-    ambient=vec3(0.145,0.054,0.034)*(1.05-0.32*n.y);
+    ambient=vec3(0.119,0.066,0.053)*(1.05-0.32*n.y);
     key=vec3(0.0);
 #endif
     // A sheltered lamp has a continuous pool in either weather. Its energy
@@ -108,6 +121,11 @@ void main(){
     // and extended emitters still need their own contribution.
     float carry=0.47*held/(1.0+0.38*range*range);
     vec3 local=vec3(1.0,0.56,0.27)*(lamp*(1.0-0.47*share)+carry)*(0.84+0.16*n.y);
+#ifdef LT_NETHER
+    // Leave the source colour to the point field. The scalar lightmap
+    // also covers cool sources and cannot supply a second orange tint.
+    local*=vec3(0.76,1.04,1.72);
+#endif
     vec3 indirect=gathered.rgb;
     bool receiver=!plant && id!=4 && id!=21 && !lod;
     // Contact occlusion only changes indirect light. Thin foliage scatters
@@ -121,6 +139,13 @@ void main(){
     float openShade=day*(1.0-rain)*smoothstep(0.72,0.99,sky)
                     *(1.0-visibility*smoothstep(0.0,0.25,nl))*float(receiver);
     ambient*=mix(vec3(1),vec3(0.33,0.335,0.435)*(0.74+0.85*up),openShade);
+    // Vertical surfaces in open shade can see the sky and the ground
+    // even when the sun is occluded. Keep interiors and horizontal contact
+    // shadows separate from this diffuse hemisphere.
+    float slope=1.0-abs(n.y);
+    float skylit=smoothstep(0.19,0.91,sky);
+    float bounce=day*(1.0-0.67*rain)*slope*skylit*float(!plant && id!=4);
+    ambient+=vec3(0.104,0.107,0.108)*bounce*(1.0-0.86*direct);
     // Sky-lit horizontal receivers lose a larger fraction of the dome
     // near an occluder when there is no direct illumination to fill the gap.
     contact*=exp2(-7.5*LT_CONTACT*openShade*up*gathered.a);
@@ -135,10 +160,19 @@ void main(){
     float sheltered=shade*float(receiver);
     irradiance*=1.0-sheltered*(0.38+0.15*rain)*(1.0-0.55*direct);
     vec3 rgb=a*irradiance;
+#ifdef LT_OVERWORLD
+    // Low optical thickness at long distances separates shaded slopes
+    // from caves. Keep nearby grass and closed rooms on their own curve.
+    float distant=smoothstep(32.0,180.0,range);
+    rgb+=vec3(0.012,0.017,0.024)*day*distant*(1.0-rain)*smoothstep(0.10,0.68,sky);
+#endif
     float emitter=0.0;
     if((id>=11&&id<=15) || id==19 || id==22){
         float hot=smoothstep(0.13,0.70,max(a.r,max(a.g,a.b)));
         vec3 glow=id==11 ? vec3(1.52,0.46,0.13) : (id==13||id==14?vec3(3.6,2.7,1.2):vec3(2.45));
+        // Broad emitters need a shoulder before the exposure operator or
+        // cool texels in a bright panel all converge on the same white.
+        if(id==12)glow*=0.59;
         rgb+=a*glow*hot;
         emitter=ltPointEmitter(uint(id)) ? hot:0.0;
     }

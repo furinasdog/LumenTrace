@@ -15,9 +15,18 @@ void main(){
 #ifdef LT_GBUFFERS_BASIC
     vec4 texel=ltColor;
 #else
+#if defined LT_GBUFFERS_TERRAIN || defined LT_GBUFFERS_TERRAIN_CUTOUT
+    // Increase the mip footprint only on fine leaf cutouts.
+    vec4 texel=texture(gtexture,ltTex,ltId==3 ? 0.48:0.0)*ltColor;
+#else
     vec4 texel=texture(gtexture,ltTex)*ltColor;
 #endif
-    if(texel.a<max(alphaTestRef,0.08))discard;
+#endif
+    float coverage=texel.a;
+#if defined LT_GBUFFERS_TERRAIN || defined LT_GBUFFERS_TERRAIN_CUTOUT
+    coverage/=max(ltColor.a,0.01);
+#endif
+    if(coverage<max(alphaTestRef,0.08))discard;
     vec3 n=dot(ltN,ltN)>0.1?normalize(ltN):normalize(cross(dFdx(ltPos),dFdy(ltPos))+vec3(0.0,1e-7,0.0));
     if(!gl_FrontFacing)n=-n;
     vec2 light=ltLevel;
@@ -35,5 +44,5 @@ void main(){
 #endif
     pigment=vec4(texel.rgb,float(ltId)/255.0);
     frameData=vec4(ltPackNormal(n),light);
-    materialData=vec4(length(ltPos),ao,spec);
+    materialData=vec4(length(ltPos-ltEye()),ao,spec);
 }

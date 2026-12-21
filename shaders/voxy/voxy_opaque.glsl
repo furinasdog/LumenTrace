@@ -11,5 +11,5 @@ void voxy_emitFragment(VoxyFragmentParameters p){
     ltVxNormal=vec4(uvn,p.lightMap);
     // Reciprocal clip w gives view depth without a far-plane uniform.
     float z=gl_FragCoord.w;
-    ltVxRange=vec4(1.0/max(abs(z),0.00001),0.87,0.0,0.0);
+    ltVxRange=vec4(1.0/max(abs(z),0.00001),0.87,0.0,-1.0);
 }

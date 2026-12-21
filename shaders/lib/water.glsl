@@ -1,37 +1,40 @@
 #ifndef LT_WATER_GLSL
 #define LT_WATER_GLSL
 
-// All wave phases are periodic in a 1024-block cell. Wrapping only the
-// camera avoids losing fine wave motion at large world coordinates.
+// Smooth the slope vectors in texel space. Integer transforms allow the
+// camera to wrap at 1024 blocks without a seam, including the domain warp.
+vec2 ltWaveField(vec2 uv) {
+    vec2 x = uv * 256.0 - 0.5;
+    vec2 a = fract(x);
+    vec2 p = floor(x) + a * a * (3.0 - 2.0 * a) + 0.5;
+    return 2.0 * textureLod(noisetex, p * (1.0 / 256.0), 0.0).rg - 1.0;
+}
+
 vec2 ltWaterSlope(vec2 p, float footprint, float rain, out vec2 capillary) {
-    vec2 q = (p + mod(cameraPosition.xz, 1024.0)) * (1.0 / 1024.0);
-    float t = frameTimeCounter;
-    vec2 wind = textureLod(noisetex, mat2(1.0, -1.0, 1.0, 1.0) * q
-                         + t * vec2(-0.00088, 0.00037), 0.0).rg * 2.0 - 1.0;
-    vec2 waves = 6.2831853 * (mat2(286.0, -142.0, 117.0, 501.0) * q)
-               - t * vec2(2.08, 2.96) + 1.86 * wind;
-    waves.x += 0.67 * sin(waves.y);
-    vec2 low = vec2(0.023, 0.009) * cos(waves.x)
-             + vec2(-0.005, 0.018) * cos(waves.y);
-    vec2 gust = textureLod(noisetex, mat2(5.0, 2.0, -2.0, 5.0) * q
-                         + vec2(-0.003, -0.001) * t, 0.0).gb * 2.0 - 1.0;
-    // Short crests curve and break as the gust field shifts. The two
-    // cross-wind trains exchange energy over patches of several blocks.
-    vec2 phase = 6.2831853 * (mat2(1092.0, 724.0, -711.0, 1558.0) * q)
-               - t * vec2(4.01, 5.16) + 1.33 * gust + 1.92 * wind;
-    vec2 detail = cos(phase + vec2(0.0, 0.87 * sin(phase.x)))
-                * (vec2(0.018) + 0.010 * vec2(wind.x, -wind.x));
-    vec2 fine = mat2(0.84, -0.54, 0.42, 0.91) * detail + 0.016 * gust;
     capillary = vec2(0.0);
-    float resolved = 1.0 - smoothstep(0.032, 0.215, footprint);
-    if (resolved > 0.0) {
-        capillary = (textureLod(noisetex, mat2(19.0, -11.0, 11.0, 19.0) * q
-                              + t * vec2(-0.010, 0.005) + 0.002 * gust, 0.0).rg
-                   * 2.0 - 1.0) * resolved;
+    if (footprint >= 1.18) return vec2(0.0);
+    vec2 q = (p + mod(cameraPosition.xz, 1024.0)) * (1.0 / 1024.0);
+    float t = frameTimeCounter * (1.0 / 3600.0);
+    vec2 wind = ltWaveField(mat2(1.0, -1.0, 1.0, 1.0) * q
+                          + t * vec2(-3.0, 1.0));
+    // Independently advected, oblique wave packets. Longer scales steer
+    // the short crests, so no coherent train spans the whole lake.
+    vec2 swell = ltWaveField(mat2(3.0, -1.0, 2.0, 2.0) * q
+                           + t * vec2(-10.0, 2.0) + 0.0024 * wind);
+    vec2 slope = mat2(0.034, 0.018, -0.013, 0.024) * swell
+               * (1.0 - smoothstep(0.21, 1.18, footprint));
+    if (footprint < 0.46) {
+        vec2 chop = ltWaveField(mat2(5.0, 4.0, -7.0, 3.0) * q
+                              - t * vec2(7.0, 10.0) + 0.0033 * wind + 0.0017 * swell);
+        slope += mat2(0.017, -0.023, 0.016, 0.012) * chop
+               * (1.0 + 0.36 * wind.x) * (1.0 - smoothstep(0.061, 0.46, footprint));
+        if (footprint < 0.17) {
+            capillary = ltWaveField(mat2(19.0, -11.0, 11.0, 15.0) * q
+                                  + t * vec2(-32.0, 7.0) + 0.0028 * chop + 0.003 * swell)
+                      * (1.0 - smoothstep(0.018, 0.17, footprint));
+        }
     }
-    return low * (1.0 - smoothstep(0.36, 1.8, footprint))
-         + fine * (1.0 - smoothstep(0.095, 0.55, footprint))
-         + (0.009 + 0.055 * rain) * capillary;
+    return slope + (0.005 + 0.045 * rain) * capillary;
 }
 
 vec3 ltWaterView(vec2 uv, float z) {
@@ -44,20 +47,23 @@ float ltWaterBorder(vec2 uv) {
     return smoothstep(0.002, 0.041, min(a.x, a.y));
 }
 
-#if LT_WATER_STEPS > 0
 #ifndef LT_COMPOSITE
 uniform sampler2D colortex3;
 #endif
+#if LT_WATER_STEPS > 0
 
-// Work in positive view depth. Distant terrain may have no native depth;
+// Compare homogeneous clip w. Distant terrain may have no native depth;
 // the Voxy opaque pass records its own view depth in the material buffer.
 // Never interpolate these samples across the silhouette of a nearby bank.
 float ltReflectionZ(vec2 uv) {
     ivec2 pixel = ivec2(uv * vec2(viewWidth, viewHeight));
     float d = texelFetch(depthtex1, pixel, 0).r;
-    if (d < 1.0) return -ltWaterView(uv, d).z;
-    float farZ = texelFetch(colortex3, pixel, 0).r;
-    return farZ > 0.0 ? farZ : 1e8;
+    if (d < 1.0) {
+        vec4 h = gbufferProjectionInverse * vec4(vec3(uv, d) * 2.0 - 1.0, 1.0);
+        return 1.0 / max(h.w, 1e-7);
+    }
+    vec4 farData = texelFetch(colortex3, pixel, 0);
+    return farData.w < 0.0 ? farData.x : 1e8;
 }
 
 // A finite reflection footprint suppresses isolated bright or dark texels.
@@ -108,8 +114,10 @@ vec4 ltScreenReflection(vec3 origin, vec3 direction, vec3 plane) {
                 }
             }
             vec3 probePos = origin + hi * direction;
-            vec3 hit = probePos * (depth / -probePos.z);
-            float zError = -probePos.z - depth;
+            float w = start.w + hi * delta.w;
+            vec3 eye = ltViewOffset();
+            vec3 hit = eye + (probePos - eye) * (depth / w);
+            float zError = w - depth;
             float thickness = 0.21 + 0.011 * depth + 1.15 * (hi - lo);
             float trust = (1.0 - smoothstep(thickness, 2.0 * thickness, zError))
                         * smoothstep(-0.045, 0.075, dot(hit - origin, plane))
@@ -133,23 +141,30 @@ vec3 ltWaterBottom(vec2 uv, vec3 view, vec3 incident, vec3 plane, vec3 n,
     float depth = textureLod(depthtex1, uv, 0.0).r;
     path = 96.0;
     floorPos = vec3(0.0);
-    if (depth >= 1.0) return vec3(0.0);
-    vec3 back = ltWaterView(uv, depth);
-    float gap = max(0.0, length(back) - length(view));
+    vec3 back;
+    if (depth >= 1.0) {
+        vec4 lod = texelFetch(colortex3, ivec2(uv * vec2(viewWidth, viewHeight)), 0);
+        if (lod.w >= 0.0) return vec3(0.0);
+        float dw = (gbufferProjection * vec4(incident, 0.0)).w;
+        back = ltViewOffset() + incident * (lod.x / max(0.05, dw));
+    } else {
+        back = ltWaterView(uv, depth);
+    }
+    float gap = max(0.0, dot(back - view, incident));
     vec3 flatRay = refract(incident, plane, 0.75019);
     vec3 ray = refract(incident, n, 0.75019);
     float cosine = max(0.0, -dot(incident, plane));
     float scale = mix(1.0, cosine / max(-dot(ray, plane), 0.50), 0.74);
     path = min(96.0, gap * scale);
     if (path < 50.0 && path > 0.025) {
-        vec3 bent = incident + 0.24 * (flatRay - incident) + 1.50 * (ray - flatRay);
+        vec3 bent = incident + 0.24 * (flatRay - incident) + 1.04 * (ray - flatRay);
         vec4 h = gbufferProjection * vec4(view + bent * path, 1.0);
         vec2 offset = h.xy * (0.5 / max(h.w, 0.001)) + 0.5 - uv;
         vec2 candidate = uv + offset * (ltWaterBorder(uv) / (1.0 + 9.5 * length(offset)));
         float d = textureLod(depthtex1, candidate, 0.0).r;
         vec3 point = ltWaterView(candidate, d);
         // Avoid dragging banks, the player's hand or sky into the floor.
-        if (d < 1.0 && dot(point - view, plane) < -0.012 && point.z < view.z) {
+        if (d < 1.0 && dot(point - view, plane) < -0.012 && dot(point - view, incident) > 0.0) {
             uv = candidate;
             back = point;
             path = min(96.0, length(point - view) * scale);
@@ -163,13 +178,13 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
              float skylight, float sunVisible, vec3 tint) {
     mat3 toView = mat3(gbufferModelView);
     vec3 view = (gbufferModelView * vec4(pos, 1.0)).xyz;
-    vec3 incident = normalize(view);
+    vec3 incident = normalize(view - ltViewOffset());
     vec3 rd = mat3(gbufferModelViewInverse) * incident;
     vec3 plane = dot(rd, normal) > 0.0 ? -normal : normal;
     vec3 planeView = toView * plane;
     bool underwater = isEyeInWater == 1;
     float incidence = clamp(-dot(plane, rd), 0.0, 1.0);
-    float footprint = 2.0 * length(view) /
+    float footprint = 2.0 * length(view - ltViewOffset()) /
         max(1.0, viewHeight * gbufferProjection[1][1] * max(0.055, incidence));
     vec2 capillary;
     float access = clamp(skylight, 0.0, 1.0);
@@ -208,17 +223,19 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     vec3 floorPos;
     vec3 bottom = ltWaterBottom(uv, view, incident, planeView, toView * n, path, floorPos);
     float direct = day * sunVisible * (1.0 - rain) * (1.0 - rain) * max(0.0, plane.y);
-    if (direct > 0.002 && path < 14.0 && footprint < 0.32) {
+    if (direct > 0.002 && path < 14.0 && footprint < 0.18) {
         vec2 p = (floorPos.xz + mod(cameraPosition.xz, 1024.0)) * (1.0 / 1024.0);
-        float t = frameTimeCounter;
-        vec2 phase = 6.2831853 * (mat2(927.0, -519.0, -341.0, 1063.0) * p)
-                   - vec2(2.15, 1.88) * t;
-        float focal = abs(cos(phase.x + 1.23 * sin(phase.y))
-                        + 0.78 * cos(phase.y + 1.39 * sin(phase.x)));
-        float caustic = 1.0 - smoothstep(0.025, 0.34, focal);
+        float t = frameTimeCounter * (1.0 / 3600.0);
+        // Distorted zero contours concentrate light into irregular filaments.
+        vec2 warp = ltWaveField(mat2(3.0, -1.0, 2.0, 2.0) * p
+                              + t * vec2(-10.0, 2.0));
+        vec2 field = ltWaveField(mat2(7.0, 5.0, -4.0, 8.0) * p
+                               - t * vec2(7.0, 10.0) + 0.004 * warp);
+        float focal = min(abs(field.x), abs(field.y));
+        float caustic = 1.0 - smoothstep(0.01, 0.14, focal);
         float strength = direct * smoothstep(0.04, 0.70, path)
                        * (1.0 - smoothstep(3.5, 14.0, path))
-                       * (1.0 - smoothstep(0.045, 0.32, footprint));
+                       * (1.0 - smoothstep(0.024, 0.18, footprint));
         bottom *= 1.0 + strength * (0.28 * caustic - 0.055);
     }
 
@@ -236,16 +253,16 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     // injecting extra high frequencies into the sampled bottom or horizon.
     if (direct > 0.002 && sun.y > 0.0) {
         vec3 h = normalize(sun - rd);
-        vec3 facet = normalize(n + vec3(capillary.x, 0.0, capillary.y) * 0.088);
+        vec3 facet = normalize(n + vec3(capillary.x, 0.0, capillary.y) * 0.076);
         float error = max(0.0, 1.0 - dot(facet, h));
-        float blur = smoothstep(0.025, 0.30, footprint);
+        float blur = smoothstep(0.016, 0.19, footprint);
         float variance = 0.00022 + 0.00135 * blur;
         float spark = exp(-error / variance) * (0.00022 / variance);
         float halo = exp(-max(0.0, 1.0 - dot(n, h)) * 154.0);
         float gain = (2.85 * spark + 0.075 * halo) * (1.0 + 0.55 * loss);
         radiance += vec3(1.0, 0.906, 0.758) * direct * gain;
     }
-    float rainAir = 0.83*rain*day*(1.0-exp(-0.0044*max(length(pos)-5.0,0.0)));
+    float rainAir = 0.83*rain*day*(1.0-exp(-0.0044*max(length(pos-ltEye())-5.0,0.0)));
     return max(mix(radiance,vec3(0.31,0.35,0.42),rainAir),vec3(0.0));
 }
 

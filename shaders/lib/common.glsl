@@ -61,9 +61,24 @@ float ltRain(){
     return 0.0;
 #endif
 }
+// The centre of projection maps to (0,0,z,0) in clip space. Walking
+// can move it in either matrix. cameraPosition remains the world anchor.
+vec3 ltViewOffset(){
+    vec4 h=gbufferProjectionInverse[2];
+    return abs(h.w)>1e-7 ? h.xyz/h.w : vec3(0.0);
+}
+vec3 ltEye(){
+    return (gbufferModelViewInverse*vec4(ltViewOffset(),1.0)).xyz;
+}
 vec3 ltViewRay(vec2 uv){
-    vec4 p=gbufferProjectionInverse*vec4(2.0*uv-1.0,1.0,1.0);
-    return normalize(mat3(gbufferModelViewInverse)*p.xyz);
+    vec4 p=gbufferProjectionInverse*vec4(2.0*uv-1.0,0.0,1.0);
+    return normalize(mat3(gbufferModelViewInverse)*(p.xyz-ltViewOffset()*p.w));
+}
+// A Voxy surface carries clip w. Convert to the same radial distance used
+// by native pixels before temporal rejection, shading or fog.
+float ltDistance(vec3 ray,float clipW){
+    vec3 v=mat3(gbufferModelView)*ray;
+    return min(8000.0,clipW/max(0.05,(gbufferProjection*vec4(v,0.0)).w));
 }
 vec2 ltPackNormal(vec3 n){
     n/=max(dot(abs(n),vec3(1.0)),1e-5);

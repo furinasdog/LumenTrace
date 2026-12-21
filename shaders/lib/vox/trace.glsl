@@ -107,7 +107,7 @@ vec3 ltVoxLit(uint word, vec3 face, vec3 sun, float day, float rain, float visib
     float lambert = max(0.0, dot(face, sun))*visibility;
     vec3 irradiance;
 #ifdef LT_NETHER
-    irradiance = vec3(0.13, 0.042, 0.024) * (1.0 + 0.23 * face.y);
+    irradiance = vec3(0.119, 0.066, 0.053) * (1.0 + 0.23 * face.y);
 #elif defined LT_END
     irradiance = vec3(0.15, 0.14, 0.17) + vec3(1.52, 1.42, 1.17) * lambert;
 #else
@@ -120,7 +120,12 @@ vec3 ltVoxLit(uint word, vec3 face, vec3 sun, float day, float rain, float visib
     irradiance = dome * (upper * sky * sky)
                + vec3(1.85, 1.61, 1.36) * (sunAccess * lambert * day * (1.0 - rain));
 #endif
-    irradiance += vec3(0.62, 0.30, 0.117) * (lamp * lamp * lamp * lamp)*(1.0-0.47*pointShare);
+#ifdef LT_NETHER
+    vec3 lampTint=vec3(0.48,0.32,0.21);
+#else
+    vec3 lampTint=vec3(0.62,0.30,0.117);
+#endif
+    irradiance += lampTint * (lamp * lamp * lamp * lamp)*(1.0-0.47*pointShare);
     vec3 colour = ltVoxAlbedo(word) * irradiance;
     if (ltPointEmitter(kind) || kind==13u || kind==19u) {
         float power=kind==13u ? 1.68 : (kind==19u ? 0.81 : 1.22);

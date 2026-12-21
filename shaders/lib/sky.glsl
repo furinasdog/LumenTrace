@@ -25,11 +25,13 @@ vec3 ltSkyAir(vec3 dir, vec3 sun, float day, float rain) {
     float toward = max(dot(dir, sun), 0.0);
     float lowSun = 1.0 - smoothstep(0.0, 0.40, abs(sun.y));
     float diffusion = exp2(-6.45 * up);
-    vec3 blue = mix(vec3(0.085, 0.255, 0.745), vec3(0.613, 0.732, 0.942), diffusion);
+    // Keep the pale aerosol layer low even when the camera faces the sun.
+    vec3 blue = mix(vec3(0.056, 0.177, 0.593), vec3(0.562, 0.704, 0.954), exp2(-8.1 * up));
     vec3 dusk = mix(vec3(0.105, 0.099, 0.241), vec3(0.85, 0.372, 0.191), diffusion);
     dusk += vec3(1.25, 0.407, 0.099) * toward * toward * diffusion;
     vec3 sky = mix(blue, dusk, lowSun);
-    float softSun = 0.013 / (1.013 - toward);
+    float sunWidth = mix(0.0045, 0.013, lowSun);
+    float softSun = sunWidth / (1.0 + sunWidth - toward);
     sky += vec3(1.14, 1.0, 0.85) * softSun;
     float sunlit = max(day, 0.63 * lowSun * smoothstep(-0.23, 0.06, sun.y));
     vec3 moonHalo = vec3(0.048, 0.068, 0.14) * (0.010 / max(1.010 + dot(dir, sun), 0.01));
@@ -91,7 +93,11 @@ vec4 ltSkyClouds(vec3 d, vec3 sun, float day, float rain) {
     if (exitDist <= enter) return vec4(0.0);
 
     float span = (exitDist - enter) / float(LT_CLOUD_STEPS);
-    float contrast = smoothstep(0.02, 0.18, vertical);
+    // Filter by the horizontal distance between march samples. Grazing
+    // rays must see the cloud mass rather than isolated slices of detail.
+    float strideXZ = span * length(d.xz);
+    float curl = 1.0 - 0.39 * smoothstep(14.0, 47.0, strideXZ);
+    float detail = 1.0 - smoothstep(9.0, 40.0, strideXZ);
     vec2 wind = ltSkyWind();
     float dawn = 1.0 - smoothstep(0.0, 0.41, abs(sun.y));
     float rim = max(0.0, dot(d, sun));
@@ -107,22 +113,33 @@ vec4 ltSkyClouds(vec3 d, vec3 sun, float day, float rain) {
         vec3 pos = cameraPosition + d * distanceAlongRay;
         pos.y += 0.5 * curvature * distanceAlongRay * distanceAlongRay;
         float h = clamp((pos.y - base) / thickness, 0.0, 1.0);
-        float shape = smoothstep(0.0, 0.20, h) * (1.0 - smoothstep(0.34, 1.0, h));
         vec2 p = pos.xz / 95.0 + wind;
         float weather = ltSkyNoise(p);
-        // Reserve gaps in clear weather. Rain restores continuous cloud cover.
-        float body = weather + 0.78 * rain + 0.68 * shape - 1.362;
-        if (body < -0.41) continue;
-        vec3 v = vec3(3.0 * p.x + h * 0.62, h * 1.68, 3.0 * p.y);
-        body += 0.52 * (ltSkyVolume(v) - 0.50);
-        if (body < -0.14) continue;
-        vec2 fine = mat2(2.0, 1.0, -1.0, 2.0) * v.xz;
-        body += 0.26 * contrast * (ltSkyNoise(fine * 2.0 + h) - 0.49);
-        float density = smoothstep(-0.015, 0.35, body);
+        // Tall, rounded towers grow from wet columns. A single sloped base
+        // connects neighbouring lobes without flattening the cloud tops.
+        float tower = smoothstep(0.42, 0.94, weather + 0.42 * rain);
+        float shape = smoothstep(0.0, 0.24 - 0.13 * tower, h)
+                    * (1.0 - smoothstep(0.20 + 0.24 * tower, 0.68 + 0.32 * tower, h));
+        float body = weather + 0.78 * rain + 0.68 * shape - 1.324;
+        if (body < -0.32) continue;
+        vec2 broad = mat2(3.0, 2.0, -2.0, 3.0) * p;
+        vec3 v = vec3(broad.x + h * 0.55, h * 2.24, broad.y - h * 0.36);
+        float eddy = ltSkyVolume(v) - 0.50;
+        body += 0.51 * curl * eddy;
+        if (body < -0.16) continue;
+        if (detail > 0.0) {
+            vec2 fine = mat2(2.0, 1.0, -1.0, 2.0) * v.xz;
+            // Displace the smaller curls with the body of the cloud.
+            // Limit erosion to the shell, keeping the core optically thick.
+            float edge = 1.0 - smoothstep(0.08, 0.30, body);
+            float fold = ltSkyNoise(fine + h + 1.75 * eddy) - 0.50;
+            body += 0.245 * detail * edge * fold;
+        }
+        float density = smoothstep(-0.03, 0.33, body);
         if (density <= 0.0) continue;
         float nearSun = ltSkyNoise(p + 0.245 * sun.xz);
-        float shade = clamp(0.018 + 1.46 * h + 0.91 * (weather - nearSun) - 0.363 * density, 0.0, 1.0);
-        float fringe = (1.0 - density) * (0.28 + 0.49 * rim * rim) * (1.0 - rain);
+        float shade = clamp(0.066 + 1.28 * h + 1.10 * (weather - nearSun) + 0.32 * curl * eddy - 0.36 * density, 0.0, 1.0);
+        float fringe = (1.0 - density) * (0.16 + 0.53 * rim * rim * rim * rim) * (1.0 - rain);
         float direct = clamp(shade + fringe, 0.0, 1.0);
         direct = mix(direct, 0.10 + 0.42 * (1.0 - weather) + 0.54 * direct, rain);
         vec3 light = mix(baseLight, topLight, direct);
@@ -148,12 +165,16 @@ vec3 ltSky(vec3 dir, vec3 sun, float day, float rain) {
         }
         color += bodies * smoothstep(-0.07, 0.02, dir.y) * (1.0 - rain) * (1.0 - rain);
     }
-    if (dir.y > 0.04 && rain < 0.92) {
-        vec2 p = ((317.0 - cameraPosition.y) * dir.xz / dir.y + cameraPosition.xz) / 196.0;
-        p = mat2(0.72, -0.37, 0.25, 2.28) * p + ltSkyWind();
+    if (dir.y > 0.04 && rain < 0.92 && day > 0.0 && cameraPosition.y < 317.0) {
+        // The upper veil follows the curved bank instead of stretching an
+        // infinite plane towards the horizon.
+        float height = 317.0 - cameraPosition.y;
+        float travel = 2.0 * height / (dir.y + sqrt(dir.y * dir.y + 0.00078 * height));
+        vec2 p = (travel * dir.xz + cameraPosition.xz) / 196.0;
+        p = mat2(0.96, -0.42, 0.39, 1.53) * p + ltSkyWind();
         float streak = 0.60 * ltSkyNoise(p) + 0.27 * ltSkyNoise(p * 3.0) + 0.13 * ltSkyNoise(p * 9.0);
         float high = smoothstep(0.57, 0.88, streak) * smoothstep(0.05, 0.23, dir.y);
-        color = mix(color, vec3(1.1, 1.16, 1.26), high * 0.38 * day * (1.0 - rain));
+        color = mix(color, vec3(1.1, 1.16, 1.26), high * 0.21 * day * (1.0 - rain) * smoothstep(0.0, 35.0, height));
     }
     vec4 cloud = ltSkyClouds(dir, sun, day, rain);
     // Forward scatter from the long, humid path below the cloud base.

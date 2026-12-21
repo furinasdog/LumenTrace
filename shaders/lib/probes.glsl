@@ -8,7 +8,7 @@ float ltScreenProbe(ivec2 pixel, vec3 p, vec3 n, float range, float day,
     nearby=vec3(0);
     if(range>18.0 || (LT_CONTACT<=0.0 && LT_INDIRECT<=0.0))return 0.0;
     ivec2 size=textureSize(colortex3,0);
-    vec3 view=mat3(gbufferModelView)*p;
+    vec3 view=mat3(gbufferModelView)*(p-ltEye());
     vec2 texel=2.0/vec2(size)/vec2(gbufferProjection[0].x,gbufferProjection[1].y);
     float z=max(0.02,-view.z);
     vec3 viewN=mat3(gbufferModelView)*n;
@@ -17,7 +17,7 @@ float ltScreenProbe(ivec2 pixel, vec3 p, vec3 n, float range, float day,
     // Use the same directions on adjacent tiles. Orbit around the probe
     // over eight frames instead of baking a checkerboard into flat walls.
 #ifdef LT_TEMPORAL
-    int index=frameCounter&7;
+    int index=((frameCounter>>1)+3*(frameCounter&1))&7;
 #else
     const int index=0;
 #endif

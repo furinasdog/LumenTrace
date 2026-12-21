@@ -1,6 +1,7 @@
 #include "/lib/common.glsl"
+flat in vec3 ltPastOffset;
 uniform sampler2D colortex8,colortex3,colortex4,colortex5;
-uniform sampler2D colortex9,depthtex1;
+uniform sampler2D colortex9,depthtex0,depthtex1;
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
 in vec2 ltUV;
@@ -40,39 +41,53 @@ void main(){
     float peak=max(lit.r,max(lit.g,lit.b));
     float seed=lit.a*(1.0-overlay.a)*smoothstep(0.15,0.95,peak);
     lightSeed=vec4(lit.rgb*(seed/max(1.0,peak)),1.0);
-    float d=texelFetch(colortex3,xy,0).r;
+    vec4 meta=texelFetch(colortex3,xy,0);
+    vec3 view=ltViewRay(ltUV);
+    float d=meta.w<0.0 ? ltDistance(view,meta.x):meta.x;
     float waterDepth=texelFetch(colortex9,xy,0).r;
     bool distantWater=waterDepth>1.0;
     if(distantWater){
         lightSeed=vec4(0);
         vec4 glass=texelFetch(colortex4,xy,0);
-        vec3 rd=ltViewRay(ltUV);
-        float distanceToLayer=waterDepth/max(0.05,-(mat3(gbufferModelView)*rd).z);
+        float distanceToLayer=ltDistance(view,waterDepth);
         vec3 s=ltSolar();
-        vec3 surface=ltWater(rd*distanceToLayer,vec3(0,1,0),ltUV,s,ltDay(s),ltRain(),
+        vec3 surface=ltWater(ltEye()+view*distanceToLayer,vec3(0,1,0),ltUV,s,ltDay(s),ltRain(),
                              0.98,0.90,vec3(0.26,0.45,0.89));
         rgb=glass.rgb+surface*(1.0-glass.a);
         d=distanceToLayer;
     }
 #ifdef LT_TEMPORAL
-    vec3 view=ltViewRay(ltUV);
-    vec3 prevPoint=view*max(d,1.0)+(cameraPosition-previousCameraPosition);
-    vec4 clip=gbufferPreviousProjection*gbufferPreviousModelView*
-              (d>0.0?vec4(prevPoint,1.0):vec4(view,0.0));
+    // The moving water interface has a different parallax from its bed.
+    if(overlay.a>0.995 && !distantWater){
+        float front=texelFetch(depthtex0,xy,0).r;
+        if(front<1.0)d=length(ltWaterView(ltUV,front)-ltViewOffset());
+    }
+    vec3 prevPoint=ltEye()+view*d+(cameraPosition-previousCameraPosition);
+    vec4 pastView=gbufferPreviousModelView*(d>0.0?vec4(prevPoint,1.0):vec4(view,0.0));
+    vec4 clip=gbufferPreviousProjection*pastView;
     vec2 old=clip.xy*0.5/max(clip.w,0.0001)+0.5;
-    if(!distantWater&&frameCounter>1&&all(lessThan(abs(old-0.5),vec2(0.4999)))){
+    if(clip.w>0.0&&!distantWater&&frameCounter>1&&all(lessThan(abs(old-0.5),vec2(0.4999)))){
         vec4 history=textureLod(colortex5,old,0.0);
-        float delta=abs(history.w-(d==0.0 ? 0.0:length(prevPoint)));
+        float delta=abs(history.w-(d==0.0 ? 0.0:length(pastView.xyz-ltPastOffset)));
         if(delta<0.08+0.012*d && !any(isnan(history.rgb)) && !any(isinf(history.rgb))){
             vec3 lo=rgb, hi=rgb;
+            vec3 sum=vec3(0.0);
             for(int axis=0;axis<4;++axis){
                 ivec2 tap=ivec2(1-(axis&1),axis&1)*(axis<2?1:-1);
                 vec3 c=ltCombined(clamp(xy+tap,ivec2(0),textureSize(colortex8,0)-1));
+                sum+=c;
                 lo=min(lo,c); hi=max(hi,c);
             }
             float motion=length((old-ltUV)*vec2(viewWidth,viewHeight));
-            float opacity=texelFetch(colortex4,xy,0).a;
-            float weight=mix(0.81,0.36,smoothstep(0.05,6.0,motion))*(1.0-0.65*opacity);
+            // Suppress isolated extrema in distant cutouts and repeating
+            // subpixel terrain. A coherent contour has neighbours on the
+            // same side of the edge, so its curvature response stays small.
+            float opacity=overlay.a;
+            float farWeight=smoothstep(24.0,80.0,d)*(1.0-opacity);
+            vec3 mean=0.25*sum;
+            float curvature=abs(dot(rgb-mean,ltLuma))/(0.018+dot(hi-lo,ltLuma));
+            rgb=mix(rgb,mean,0.48*farWeight*smoothstep(0.28,0.78,curvature));
+            float weight=mix(0.81,0.36+0.18*farWeight,smoothstep(0.05,6.0,motion))*(1.0-0.65*opacity);
             vec3 slack=vec3(0.0025)+0.065*rgb;
             rgb=mix(rgb,clamp(history.rgb,lo-slack,hi+slack),weight);
         }

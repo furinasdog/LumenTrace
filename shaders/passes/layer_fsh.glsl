@@ -33,11 +33,15 @@ void main(){
     value=t.rgb*1.45;
 #else
     if(ltId==9){
-        vec3 ray=normalize(ltPos);
-        float f=0.018+0.40*pow(1.0-abs(dot(n,ray)),5.0);
-        alpha=ltSat(0.38*alpha+f);
+        vec3 ray=normalize(ltPos-ltEye());
+        float edge=1.0-clamp(abs(dot(n,ray)),0.0,1.0);
+        float f=0.022+0.48*edge*edge*edge*edge*edge;
+        float tint=alpha*(0.18+0.18*alpha);
+        alpha=f+(1.0-f)*tint;
+        value=mix(value,vec3(dot(value,ltLuma)),0.18);
         vec3 direction=reflect(ray,n);
-        vec3 reflected=ltSkyFast(direction,sun,day,rain)*ltLevel.y;
+        vec3 reflected=ltSkyFast(direction,sun,day,rain)*ltLevel.y*ltLevel.y
+            *mix(0.22,1.0,smoothstep(-0.32,0.25,direction.y));
 #ifdef LT_REFLECT
         vec3 plane=dot(ray,n)>0.0 ? -n:n;
         mat3 toView=mat3(gbufferModelView);
