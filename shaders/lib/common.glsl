@@ -61,6 +61,10 @@ float ltRain(){
     return 0.0;
 #endif
 }
+// Range shared by the screen probe and the complementary far field.
+float ltProbeSupport(float range){
+    return 1.0-smoothstep(10.0,18.0,range);
+}
 // The centre of projection maps to (0,0,z,0) in clip space. Walking
 // can move it in either matrix. cameraPosition remains the world anchor.
 vec3 ltViewOffset(){

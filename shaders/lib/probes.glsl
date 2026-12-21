@@ -57,7 +57,7 @@ float ltScreenProbe(ivec2 pixel, vec3 p, vec3 n, float range, float day,
         occ+=horizon;
         dir=mat2(0.5,0.8660254,-0.8660254,0.5)*dir;
     }
-    float fade=1.0-smoothstep(10.0,18.0,range);
+    float fade=ltProbeSupport(range);
     nearby*=fade/6.0;
     return clamp(occ*(fade/6.0),0.0,1.0);
 }

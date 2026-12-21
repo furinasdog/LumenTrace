@@ -44,6 +44,30 @@ float ltFixture(int id,vec3 texel,vec2 pbr){
     float chroma=hi-min(texel.r,min(texel.g,texel.b));
     return smoothstep(0.16,0.36,hi)*(1.0-smoothstep(0.09,0.22,chroma/max(hi,0.01)));
 }
+#ifdef LT_OVERWORLD
+// Distant meshes do not enter the native shadow pass. March a short segment
+// toward the light in clip space. Ignore native depth, out-of-view samples
+// and large depth steps, where a foreground silhouette is not a blocker.
+float ltLodSun(vec3 p,vec3 n,vec3 light,float range){
+    float width=clamp(2.0*range/(viewHeight*abs(gbufferProjection[1].y)),0.08,1.45);
+    vec4 start=gbufferProjection*(gbufferModelView*vec4(p+n*(0.17+width),1.0));
+    vec4 stepRay=gbufferProjection*vec4(mat3(gbufferModelView)*light,0.0);
+    float occlusion=0.0;
+    for(int i=0;i<4;++i){
+        float t=(0.69+1.2*width)*(1.0+float(i*i));
+        vec4 q=start+stepRay*t;
+        if(q.w<=0.0 || any(greaterThanEqual(abs(q.xy),vec2(q.w))))break;
+        vec2 uv=(q.xy/q.w)*0.5+0.5;
+        vec4 sampleData=texelFetch(colortex3,ivec2(uv*vec2(viewWidth,viewHeight)),0);
+        if(sampleData.w>=0.0)continue;
+        float dz=q.w-sampleData.x;
+        float hit=smoothstep(0.11+width,0.50+width,dz)
+                 *(1.0-smoothstep(2.0+t,5.0+t,dz));
+        occlusion=max(occlusion,hit*(1.0-0.16*float(i)));
+    }
+    return 1.0-0.78*occlusion;
+}
+#endif
 void main(){
     vec3 sun=ltSolar(), ray=ltViewRay(ltUV);
     float day=ltDay(sun), rain=ltRain();
@@ -91,7 +115,13 @@ void main(){
     float visibility=nl>0.0&&rain<0.996&&!lod ? ltVisible(p,n,sky):smoothstep(0.75,0.985,sky);
     // Coarse faces omit gaps, limb shadows and occluded leaf layers.
     // Fade the direct component toward their average visible fraction.
-    if(lod)visibility*=mix(0.84,0.66,float(plant));
+    if(lod){
+        visibility*=mix(0.84,0.66,float(plant));
+#ifdef LT_OVERWORLD
+        if(visibility*nl*day*(1.0-rain)>0.035)
+            visibility*=ltLodSun(p,n,l,range);
+#endif
+    }
     float direct=visibility*nl*(1.0-rain)*(1.0-0.87*rain);
     vec3 key=mix(vec3(0.042,0.063,0.114),mix(vec3(2.12,1.08,0.52),vec3(1.97,1.82,1.60),smoothstep(0.12,0.65,sun.y)),day);
     float dome=env*(0.49+0.38*up+0.14*n.y);
@@ -145,7 +175,12 @@ void main(){
     float slope=1.0-abs(n.y);
     float skylit=smoothstep(0.19,0.91,sky);
     float bounce=day*(1.0-0.67*rain)*slope*skylit*float(!plant && id!=4);
-    ambient+=vec3(0.104,0.107,0.108)*bounce*(1.0-0.86*direct);
+    // Near surfaces already receive local radiance. Blend the broad
+    // hemisphere in as the screen gather loses support, without applying
+    // both estimates to the same receiver.
+    float nearWeight=ltProbeSupport(range)*min(LT_INDIRECT,1.0)*float(!lod);
+    bounce*=1.0-0.94*nearWeight;
+    ambient+=vec3(0.115,0.120,0.123)*bounce*(1.0-0.86*direct);
     // Sky-lit horizontal receivers lose a larger fraction of the dome
     // near an occluder when there is no direct illumination to fill the gap.
     contact*=exp2(-7.5*LT_CONTACT*openShade*up*gathered.a);
