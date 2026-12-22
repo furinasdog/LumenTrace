@@ -210,6 +210,12 @@ vec3 ltAirThroughWater(vec2 uv, vec3 view, vec3 incident, vec3 n, vec3 plane) {
     return textureLod(colortex8, sampleUV, 0.0).rgb;
 }
 
+// The eye can skim a horizontal surface while the first visible facet
+// is several blocks away. Use normal height, not ray length or clip w.
+float ltSurfaceProximity(float height, float up) {
+    return (1.0 - smoothstep(0.04, 1.15, height)) * smoothstep(0.82, 0.99, up);
+}
+
 vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
              float skylight, float sunVisible, vec3 tint) {
     mat3 toView = mat3(gbufferModelView);
@@ -232,7 +238,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
 #ifndef LT_COMPOSITE
     if (underwater && plane.y < -0.85 && rd.y > 0.0 && clearance >= 0.0) {
         skim = 1.0 - smoothstep(0.02, 0.56, clearance);
-        float cover = 1.0 - smoothstep(0.38 * near, 1.55 * near, clearance);
+        float cover = 1.0 - smoothstep(0.38 * near, 2.9 * near, clearance);
         if (cover > 0.0) {
             vec2 film = ltWaveField((pos.xz + mod(cameraPosition.xz, 1024.0)) * (13.0 / 1024.0)
                                   + (frameTimeCounter / 3600.0) * vec2(-14.0, 9.0));
@@ -246,8 +252,8 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     } else if (!underwater && plane.y > 0.85 && rd.y < 0.0 && clearance <= 0.0) {
         // The complementary part of the aperture still sees directly
         // into the volume for the first few centimetres above the water.
-        bedCover = (1.0 - smoothstep(0.38 * near, 1.75 * near, -clearance))
-                 * smoothstep(0.003, 0.061, -rd.y);
+        bedCover = (1.0 - smoothstep(0.38 * near, 0.24, -clearance))
+                 * smoothstep(0.001, 0.037, -rd.y);
         if (bedCover > 0.0) {
             float z = textureLod(depthtex1, uv, 0.0).r;
             float lengthInWater = z < 1.0 ? length(ltWaterView(uv, z) - view) : 128.0;
@@ -278,7 +284,9 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         float amount = 0.034 * skim * smoothstep(0.02, 0.16, incidence);
         mirrorN = normalize(n + vec3(fine.x, 0.0, fine.y) * amount);
     } else if (!underwater) {
-        float ripple = 0.022 * smoothstep(0.0, 0.20, incidence) * plane.y;
+        // Retain wind breakup on shallow rays without bending the floor.
+        float edge = 0.31 * ltSurfaceProximity(-clearance, plane.y);
+        float ripple = 0.022 * mix(edge, 1.0, smoothstep(0.0, 0.20, incidence)) * plane.y;
         mirrorN = normalize(n + vec3(capillary.x, 0.0, capillary.y) * ripple);
     }
     vec3 reflection = reflect(rd, mirrorN);
@@ -290,6 +298,11 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     if (!underwater) {
         // Average the grazing lobe over subpixel wave facets.
         fresnel += (1.0 - fresnel) * 0.12 * loss * loss;
+        // An unresolved grazing wave train mixes transmitted light into
+        // the reflection. Compress its strong lobe before tracing so both
+        // the sky fallback and screen hits leave the bed visible.
+        float proximity = ltSurfaceProximity(-clearance, plane.y);
+        fresnel /= 1.0 + 8.0 * proximity * fresnel;
     } else {
         // Water to air. The outgoing cosine vanishes at the critical angle.
         float cos2 = 1.0 - 1.777 * (1.0 - mu * mu);
@@ -346,7 +359,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     if (underwater) {
         // Conserve the reflected energy in a broad scattered lobe near
         // grazing angles. Never refract a ray beyond the critical angle.
-        float broad = 0.15 + 0.49 * skim + 0.21 * (1.0 - smoothstep(0.0, 0.24, incidence));
+        float broad = 0.15 + 0.62 * skim + 0.21 * (1.0 - smoothstep(0.0, 0.24, incidence));
         // Let the blurred rim dominate as the aperture opens so land
         // and its inverted reflection cannot both be sharply visible.
         broad += (1.0 - broad) * smoothstep(0.0, 0.34, airCover);

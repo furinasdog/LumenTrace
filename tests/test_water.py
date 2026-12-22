@@ -67,6 +67,23 @@ class WaterTests(unittest.TestCase):
         values = [coverage(i / 1000) for i in range(151)]
         self.assertTrue(all(0 <= x - y < 0.06 for x, y in zip(values, values[1:])))
 
+    def test_near_water_keeps_transmission_at_grazing_angles(self):
+        water = shader("lib/water.glsl")
+        # Test the limiting case of a perfectly flat facet at the horizon.
+        self.assertIn("ltSurfaceProximity(-clearance,plane.y)", water)
+        self.assertIn("smoothstep(0.82,0.99,up)", water)
+        a, b = map(float, re.search(r"1.0-smoothstep\(([.\d]+),([.\d]+),height\)", water).groups())
+        k = float(re.search(r"fresnel/=1.0\+([.\d]+)\*proximity\*fresnel;", water)[1])
+        def reflection(height):
+            u = min(1.0, max(0.0, (height - a) / (b - a)))
+            proximity = 1.0 - u*u*(3.0 - 2.0*u)
+            return 1.0 / (1.0 + k * proximity)
+        self.assertLess(reflection(0.15), 0.20)
+        self.assertAlmostEqual(reflection(1.5), 1.0)
+        values = [reflection(i / 1000) for i in range(1501)]
+        self.assertTrue(all(0.0 <= y - x < 0.01 for x, y in zip(values, values[1:])))
+        self.assertLess(water.index("fresnel/="), water.index("ssr=ltScreenReflection"))
+
     def test_close_surface_survives_clip_without_occluding_the_bank(self):
         geometry = shader("passes/geometry_vsh.glsl")
         layer = shader("passes/layer_fsh.glsl")
