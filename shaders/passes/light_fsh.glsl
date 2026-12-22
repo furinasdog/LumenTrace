@@ -106,7 +106,19 @@ void main(){
     }
     vec3 l=sun.y>0.0?sun:-sun;
     float nl=max(dot(l,n),0.0);
-    if(plant)nl=mix(nl,0.44+0.42*abs(dot(l,n)),id==2?0.84:0.58);
+    if(id==2)nl=mix(nl,0.44+0.42*abs(dot(l,n)),0.84);
+    vec3 biasNormal=n;
+    float throughLeaf=0.0;
+    if(id==3){
+        // The two sides of a leaf do not have the same BRDF. Keep the
+        // thin transmitted lobe directional and offset towards the light.
+        float side=dot(n,l);
+        float forward=ltSat(dot(ray,l));
+        float rim=forward*forward*forward*forward;
+        throughLeaf=(0.22+0.78*max(-side,0.0))*(0.20+1.10*rim)*smoothstep(0.13,0.91,sky);
+        nl=0.105+0.74*nl+throughLeaf;
+        if(side<0.0)biasNormal=-n;
+    }
     if(id==4||plant){
         a=mix(a,vec3(dot(a,ltLuma)),0.045+0.20*rain);
         a*=vec3(1.03,1.0,0.94);
@@ -125,7 +137,7 @@ void main(){
         a*=mix(0.87,0.60,float(id==3));
         a=mix(a,vec3(dot(a,ltLuma)),0.095);
     }
-    float visibility=nl>0.0&&rain<0.996&&!lod ? ltVisible(p,n,sky):smoothstep(0.75,0.985,sky);
+    float visibility=nl>0.0&&rain<0.996&&!lod ? ltVisible(p,biasNormal,sky):smoothstep(0.75,0.985,sky);
     // Coarse faces omit gaps, limb shadows and occluded leaf layers.
     // Fade the direct component toward their average visible fraction.
     if(lod){
@@ -174,7 +186,8 @@ void main(){
     local*=vec3(0.76,1.04,1.72);
 #endif
     vec3 indirect=gathered.rgb;
-    bool receiver=!plant && id!=4 && id!=21 && !lod;
+    bool grassTop=id==4 && n.y>0.5;
+    bool receiver=!plant && !grassTop && id!=21 && !lod;
     // Contact occlusion only changes indirect light. Thin foliage scatters
     // across both sides, and a first-person model has its own projection.
     float contact=receiver ? exp2(-4.25*LT_CONTACT*gathered.a):1.0;
@@ -193,7 +206,7 @@ void main(){
     ambient+=vec3(0.144,0.161,0.187)*softLight*occluded*(0.88+0.26*n.y);
     float openShade=day*(1.0-rain)*smoothstep(0.72,0.99,sky)
                     *(1.0-visibility*smoothstep(0.0,0.25,nl))*float(receiver);
-    ambient*=mix(vec3(1),vec3(0.33,0.335,0.435)*(0.74+0.85*up),openShade);
+    ambient*=mix(vec3(1),vec3(0.33,0.335,0.435)*(0.89+0.70*up),openShade);
     // Open sky also illuminates the back of a wall. Retain local
     // contrast in a crevice without applying its horizon penalty twice.
     float relief=softLight*float(receiver);
@@ -204,13 +217,35 @@ void main(){
     // shadows separate from this diffuse hemisphere.
     float slope=1.0-abs(n.y);
     float skylit=smoothstep(0.19,0.91,sky);
-    float bounce=day*(1.0-0.67*rain)*slope*skylit*float(!plant && id!=4);
-    // Near surfaces already receive local radiance. Blend the broad
-    // hemisphere in as the screen gather loses support, without applying
-    // both estimates to the same receiver.
-    float nearWeight=ltProbeSupport(range)*min(LT_INDIRECT,1.0)*float(!lod);
-    bounce*=1.0-0.94*nearWeight;
-    ambient+=vec3(0.115,0.120,0.123)*bounce*(1.0-0.86*direct);
+    // Use only the missing fraction of sky irradiance. A nearby probe
+    // can return little or no light even inside its geometric range.
+    float bounce=slope*skylit*fill*float(!plant && !grassTop && id!=21);
+    // Only the unoccluded part of the hemisphere can contribute to a
+    // vertical receiver. The normal controls the ground-facing fraction.
+    float skyReturn=0.092*bounce*sky*(1.0-0.86*direct);
+    float missing=max(0.0,skyReturn-0.76*dot(indirect,ltLuma));
+    ambient+=vec3(1.03,1.0,0.91)*missing;
+    float horizonLoss=slope*softLight*float(receiver)*(1.0-0.65*env);
+    ambient*=1.0-0.31*horizonLoss;
+    if(id==3){
+        // Diffuse transmission is attenuated through successive crowns.
+        float apertureLeaf=smoothstep(0.08,0.98,sky);
+        float leafSun=day*(1.0-rain)*float(!lod);
+        ambient*=mix(1.0,0.15+0.36*apertureLeaf,leafSun);
+        indirect*=1.0-leafSun*(0.18+0.47*(1.0-apertureLeaf));
+        // A shadow map stores only the first blocker. For a thin, backlit
+        // surface approximate the rest of the light path with the skylight
+        // deficit. A sealed canopy receives no forward scattering.
+        float mu=ltSat(dot(ray,l));
+        // A low sun traverses more layers. Limit the sky-light
+        // approximation to upward rays on the transmitting side.
+        float elevation=smoothstep(0.02,0.69,sun.y);
+        float path=exp2(-8.2*(1.0-sky)/max(0.28,sun.y));
+        float facing=0.24+0.76*max(0.0,-dot(n,l));
+        float scatter=path*(0.045+1.53*mu*mu*mu*facing)*apertureLeaf*elevation;
+        ambient+=key*vec3(1.0,0.81,0.57)*(scatter*leafSun*(1.0-visibility));
+        key*=vec3(1.0,0.975,0.88)*(1.0+0.50*throughLeaf);
+    }
     // Sky-lit horizontal receivers lose a larger fraction of the dome
     // near an occluder when there is no direct illumination to fill the gap.
     contact*=exp2(-3.8*LT_CONTACT*openShade*up*gathered.a);
@@ -251,8 +286,21 @@ void main(){
     // direct-light shoulder with a shared gain so hue stays constant.
     float level=dot(rgb,ltLuma);
     float toe=softLight/(1.0+46.0*level);
+    toe*=1.0-0.63*slope*skyPath;
+    if(id==3)toe*=0.29;
     float high=max(0.0,max(rgb.r,max(rgb.g,rgb.b))-0.48);
     rgb*=(1.0+1.02*toe)/(1.0+0.32*day*direct*high);
+    // Light passing through a canopy is strongest around bright holes.
+    // Weight the solar direction and attenuation, not the material hue.
+    float forwardLight=ltSat(dot(ray,sun));
+    float shafts=forwardLight*forwardLight;
+    shafts*=shafts;
+    shafts*=shafts;
+    float airDepth=1.0-exp(-0.028*range);
+    // Longer paths in low sunlight take on the colour of the solar halo.
+    float hazePath=(1.0-smoothstep(0.07,0.48,sun.y))*shafts*fill;
+    rgb=mix(rgb,vec3(0.82,0.57,0.31),0.24*hazePath*(1.0-exp(-0.014*range)));
+    rgb+=vec3(0.178,0.139,0.084)*airDepth*shafts*fill*smoothstep(0.1,0.71,sky);
     // Low optical thickness at long distances separates shaded slopes
     // from caves. Keep nearby grass and closed rooms on their own curve.
     float distant=smoothstep(32.0,180.0,range);

@@ -19,7 +19,7 @@ class PackTests(unittest.TestCase):
         cls.files = build.sources()
 
     def test_pack_uses_only_local_sources(self):
-        self.assertTrue({"LICENSE", "LICENSE.MIT", "VERSION", "README.md",
+        self.assertTrue({"LICENSE", "LICENSE.MIT", "LICENSE.Bruneton", "VERSION", "README.md",
                          "shaders/shaders.properties", "shaders/block.properties"} <= self.files.keys())
         self.assertEqual(len({n.lower() for n in self.files}), len(self.files))
         for name, data in self.files.items():

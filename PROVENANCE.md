@@ -9,3 +9,13 @@ The 0.2.17 history describes a separate overlay targeting Photon. The licensing 
 Iris and Voxy names identify interfaces provided by the user's runtime. The rendering code uses a fitted filmic curve, a regular-grid DDA traversal, geometric optics approximations and procedural noise.
 
 The [Lumen performance guide](https://dev.epicgames.com/documentation/unreal-engine/lumen-performance-guide-for-unreal-engine?lang=en-US) informed the separation of cached surface lighting and screen probes. LumenTrace uses its own bounded voxel grids, per-face feedback and short depth gathers in GLSL. No Unreal Engine source or assets are included.
+
+## Atmospheric scattering
+
+The relative Rayleigh and Cornette–Shanks angular terms in ltSkyPhase in
+shaders/lib/sky.glsl adapt Eric Bruneton's [phase functions](https://ebruneton.github.io/precomputed_atmospheric_scattering/atmosphere/functions.glsl.html)
+from [precomputed_atmospheric_scattering](https://github.com/ebruneton/precomputed_atmospheric_scattering/blob/master/atmosphere/functions.glsl)
+(Git blob ba8a2fc55afa0f47c31153a8481b221195ac8f90, copyright 2017 Eric Bruneton).
+The [BSD-3-Clause notice](LICENSE.Bruneton) is included with the source and packaged shader.
+We normalize against isotropic scattering, use a fixed anisotropy and calculate a
+short analytic air column in the shader. No upstream precomputed tables are used.

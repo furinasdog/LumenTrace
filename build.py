@@ -29,7 +29,7 @@ for name in ("basic","textured","textured_lit","terrain","terrain_solid","terrai
 
 def sources():
     root = ROOT / "shaders"
-    files = {p:(ROOT/p).read_bytes() for p in ("LICENSE","LICENSE.MIT","PROVENANCE.md","README.md","VERSION","CHANGELOG.md")}
+    files = {p:(ROOT/p).read_bytes() for p in ("LICENSE","LICENSE.MIT","LICENSE.Bruneton","PROVENANCE.md","README.md","VERSION","CHANGELOG.md")}
     for p in root.rglob("*"):
         if p.is_symlink():
             raise ValueError(p)

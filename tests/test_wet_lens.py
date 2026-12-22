@@ -39,6 +39,41 @@ class WetLensTests(unittest.TestCase):
             self.assertNotIn("ltLensFilm", self.source("passes/" + name + "_fsh.glsl"))
         self.assertNotIn("frameTimeCounter", self.source("lib/wet_lens.glsl"))
 
+    def test_drainage_rejoins_before_taking_derivatives(self):
+        film = self.source("lib/wet_lens.glsl")
+        # Gradients of the combined film must be taken on complete quads.
+        # Differentiating individual drops inside their early-outs is undefined.
+        before, combined = film.split("film += drops * split;")
+        self.assertNotRegex(before, r"dFd[xy]\(")
+        for axis in "xy":
+            self.assertIn(f"dFd{axis}(film.x)", combined)
+        self.assertIn("shift.x *= viewHeight/viewWidth", combined)
+        self.assertIn("shift /= 1.0+abs(shift)/room", combined)
+
+    def test_no_sharp_cut_when_the_lens_resets(self):
+        film = self.source("lib/wet_lens.glsl")
+        meter = self.source("passes/meter_fsh.glsl")
+        reset = float(re.search(r"age >= ([\d.]+)", meter).group(1))
+        # Bound the fade intervals for every pair of random variates in [0,1].
+        intervals = re.findall(
+            r"1\.0-smoothstep\(([\d.]+)\+([\d.]+)\*\w+\.\w,"
+            r"([\d.]+)\+([\d.]+)\*\w+\.\w,t\)", film.replace(" ", "")
+        )
+        self.assertEqual(len(intervals), 2)
+        for lo, start, hi, end in intervals:
+            self.assertLess(float(lo) + float(start), float(hi))
+            self.assertLess(float(hi) + float(end), reset)
+
+    def test_pinned_bead_is_visible_before_merging(self):
+        source = self.source("lib/wet_lens.glsl")
+        pitches = re.findall(r"ltRivulet\(p,age,phase\.\w,([\d.]+),", source)
+        scales = re.search(r"radius = pitch\*\(([\d.]+) \+ ([\d.]+)", source)
+        maximum = max(map(float, pitches)) * sum(map(float, scales.groups()))
+        radius = float(re.search(r"pinY\)/\(radius\*([\d.]+)", source).group(1))
+        bound = float(re.search(r"abs\(pinY\) > ([\d.]+)", source).group(1))
+        self.assertGreater(bound, maximum * radius)
+        self.assertIn("outsideHead && (merged", source)
+
     def test_drop_slider_has_an_off_setting_and_localized_controls(self):
         config = self.source("lib/config.glsl")
         self.assertRegex(config, r"LT_LENS_DROPS 1\.0 // \[0\.0 ")

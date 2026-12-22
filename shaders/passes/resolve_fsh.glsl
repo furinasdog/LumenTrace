@@ -42,8 +42,11 @@ void main(){
     // cannot feed this lens term. Normalise bright cores without losing hue.
     float peak=max(lit.r,max(lit.g,lit.b));
     float seed=lit.a*(1.0-overlay.a)*smoothstep(0.15,0.95,peak);
-    lightSeed=vec4(lit.rgb*(seed/max(1.0,peak)),1.0);
     vec4 meta=texelFetch(colortex3,xy,0);
+    // Store sky visibility separately in unused alpha. Mip averages
+    // estimate the solid angle of gaps independently of lamp brightness.
+    float skyOpen=float(meta.x<=0.0)*(1.0-overlay.a);
+    lightSeed=vec4(lit.rgb*(seed/max(1.0,peak)),skyOpen);
     vec3 view=ltViewRay(ltUV);
     float d=meta.w<0.0 ? ltDistance(view,meta.x):meta.x;
     float waterDepth=texelFetch(colortex9,xy,0).r;
@@ -99,6 +102,10 @@ void main(){
             float curvature=abs(dot(rgb-mean,ltLuma))/(0.018+dot(hi-lo,ltLuma));
             rgb=mix(rgb,mean,0.48*farWeight*smoothstep(0.28,0.78,curvature));
             float weight=mix(0.81,0.36+0.18*farWeight,smoothstep(0.05,6.0,motion))*(1.0-0.65*opacity);
+#ifdef LT_OVERWORLD
+            // Sky history has rotation but no cloud parallax or wind.
+            if (d == 0.0) weight *= 0.46 / (1.0 + 2.0 * length(cameraPosition-previousCameraPosition));
+#endif
             // A newly exposed air path has the same clamped front depth
             // as a submerged ray near the lens. Discard that stale colour.
             if(isEyeInWater==1 && opacity>0.995)weight*=smoothstep(near,5.0*near,d);
