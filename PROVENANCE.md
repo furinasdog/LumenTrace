@@ -28,3 +28,13 @@ occlusion in [Filament](https://github.com/google/filament/blob/main/shaders/src
 (Apache-2.0, blob 55fd67a7035f408e23928b8333a3aa2600a9a45f) informed the lighting model.
 LumenTrace implements the math directly in its own scene, voxel and screen-probe passes.
 No three.js or Filament source files are bundled.
+
+## Camera
+
+The signed circle of confusion and foreground/background separation use concepts
+described in [AMD FidelityFX Depth of Field](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/depth-of-field/).
+Different rates for increasing and decreasing exposure follow the discussion of
+[eye adaptation in Unreal Engine](https://dev.epicgames.com/documentation/en-us/unreal-engine/auto-exposure-in-unreal-engine).
+The meter, focus estimator and disc filter are independent GLSL implementations.
+IterationRP was used for visual comparisons only. No external camera code or
+reference captures are included in the shader pack.

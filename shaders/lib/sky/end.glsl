@@ -5,7 +5,7 @@ vec3 lt_end_foreground_dust(vec3 direction) {
     vec2 uv = vec2(atan(direction.z, direction.x) * 0.15915494 + 0.5,
                    asin(clamp(direction.y, -1.0, 1.0)) * 0.31830989 + 0.5);
     float dust = 0.0;
-    for (int layer = 0; layer < 3; ++layer) {
+    for (int layer = 0; layer < 2; ++layer) {
         float scale = 72.0 + 23.0 * float(layer);
         vec2 coordinate = uv * scale
             + vec2(float(layer) * 13.7, frameTimeCounter * (0.06 + 0.025 * float(layer)));
@@ -21,7 +21,7 @@ vec3 lt_end_foreground_dust(vec3 direction) {
         vec2 shape = offset / radius;
         dust += exp(-2.3 * dot(shape, shape)) * (0.15 + 0.8 * random_value.y);
     }
-    return vec3(0.94, 0.97, 1.0) * dust * 0.59;
+    return vec3(0.94, 0.97, 1.0) * dust * 0.20;
 }
 
 // Stars as points. A grid covers each half of the sky and a cell holds at most
@@ -75,11 +75,12 @@ vec3 lt_end_background(vec3 direction, vec3 ambient, float sigma, float star_gai
     float lanes = 1.0 - 0.75 * exp2(-ltOrbitSquare((lift + 0.035 * (wisp.r - 0.5)) / 0.045)) * smoothstep(0.30, 0.62, cloud.g);
     color += 0.155 * (vec3(0.050, 0.047, 0.060) * band * band * (0.45 + 1.10 * wisp.g * cloud.r) * lanes
                               + vec3(0.016, 0.019, 0.030) * band);
-    float crowd = (0.55 + 1.25 * band * lanes) * 0.53 * 2.0;
-    vec3 stars = lt_end_star_layer(direction, sigma, 37.0, min(0.22 * crowd, 0.9), 0.20, 40009u)
-               + lt_end_star_layer(direction, sigma, 71.0, min(0.27 * crowd, 0.9), 0.085, 50021u)
-               + lt_end_star_layer(direction, sigma, 113.0, min(0.33 * crowd, 0.9), 0.036, 60013u);
-    color += stars * (0.81 * star_gain);
+    // Group the unresolved population into the diffuse galaxy above.
+    // Resolve only the brighter members and suppress fine arcs at the lens.
+    float crowd = 0.33 + 0.63 * band * lanes;
+    vec3 stars = lt_end_star_layer(direction, sigma, 37.0, 0.16 * crowd, 0.13, 40009u)
+               + lt_end_star_layer(direction, sigma, 71.0, 0.21 * crowd, 0.055, 50021u);
+    color += stars * (0.50 * star_gain);
 
     return color;
 }
@@ -139,8 +140,8 @@ vec3 lt_bh_disk_emission(vec3 position, float radius, vec3 towards_eye, vec3 dis
     // Thin-disk flux with a zero-torque inner edge, normalized at 49/36 of the inner radius.
     float flux = 17.65 * radius_ratio * radius_ratio * radius_ratio * (1.0 - sqrt(radius_ratio));
     float temperature = sqrt(sqrt(max(flux, 0.0))) * frequency_ratio;
-    vec3 tint = mix(vec3(1.0, 0.50, 0.23), vec3(1.0, 0.92, 0.80), smoothstep(0.40, 0.86, temperature));
-    tint = mix(tint, vec3(0.76, 0.89, 1.0), smoothstep(0.86, 1.22, temperature));
+    vec3 tint = mix(vec3(1.0, 0.57, 0.36), vec3(0.98, 0.94, 1.0), smoothstep(0.40, 0.86, temperature));
+    tint = mix(tint, vec3(0.66, 0.78, 1.0), smoothstep(0.86, 1.22, temperature));
     float shift_squared = frequency_ratio * frequency_ratio;
     float radiance = flux * shift_squared * shift_squared;
     // The approaching side is tens of times brighter than the receding one. A
@@ -148,7 +149,7 @@ vec3 lt_bh_disk_emission(vec3 position, float radius, vec3 towards_eye, vec3 dis
     // leaves the dim side as it is; the annuli then keep their full contrast
     // on the bright side too.
     radiance /= 1.0 + radiance / 1.75;
-    return tint * (15.0 * radiance * structure);
+    return tint * (10.0 * radiance * structure);
 }
 
 vec3 lt_bh_weak_direction(vec3 direction, mat3 frame, float angular_radius) {
@@ -173,7 +174,7 @@ vec3 lt_end_black_hole_radiance(vec3 direction, vec3 world_ray, vec3 ambient, ma
     // there, so that arcs read as stars and not as scratches.
     float einstein = 2.0 * angular_radius / 2.59807621;
     float arc = abs(1.0 - einstein / max(impact * impact, 0.00001));
-    float star_gain = 0.06 + 0.94 * smoothstep(0.04, 0.80, arc);
+    float star_gain = 0.014 + 0.986 * smoothstep(0.08, 0.89, arc);
     if (forward < 0.65 || impact > angular_radius * 4.5)
         return lt_end_background(normalize(world_ray + weak_direction - direction), ambient, 0.85 * pixel_angle, star_gain);
 
@@ -190,8 +191,8 @@ vec3 lt_end_black_hole_radiance(vec3 direction, vec3 world_ray, vec3 ambient, ma
         - radial_velocity * radial_velocity, 0.0);
     vec3 acceleration = lt_bh_acceleration(state.position, rs, angular_momentum_squared);
     // Keep the disk plane fixed in the End, including away from the main island.
-    vec3 disk_u = transpose(frame) * lt_bh_right;
-    vec3 disk_v = transpose(frame) * normalize(lt_bh_axis + 0.12 * lt_bh_up);
+    vec3 disk_u = transpose(frame) * normalize(lt_bh_right - 0.16 * lt_bh_up);
+    vec3 disk_v = transpose(frame) * normalize(lt_bh_axis + 0.085 * (lt_bh_up + 0.16 * lt_bh_right));
     vec3 disk_normal = cross(disk_v, disk_u);
     vec3 emission = vec3(0.0);
     float transmission = 1.0;
@@ -273,9 +274,11 @@ vec3 lt_end_black_hole_radiance(vec3 direction, vec3 world_ray, vec3 ambient, ma
                                         (0.85 + 0.85 * strong_field) * pixel_angle, star_gain) * transmission;
     // Unresolved higher-order images form a thin critical line. The wider
     // light around the disk is supplied by emission, dust and the HDR bloom pass.
-    float critical_ring = exp(-abs(impact - angular_radius) / (angular_radius * 0.012));
-    vec3 ring_light = vec3(0.84, 0.92, 1.0) * (0.09 * 5.40 * critical_ring * 1.22);
-    return background + emission * 1.15 + ring_light;
+    float line_width = angular_radius * 0.010;
+    float filtered = max(line_width, 0.68 * pixel_angle);
+    float critical_ring = exp(-abs(impact - angular_radius) / filtered) * (line_width / filtered);
+    vec3 ring_light = vec3(0.69, 0.78, 1.00) * (1.43 * critical_ring);
+    return background + emission + ring_light;
 }
 
 // A rectilinear game camera stretches solid angles near the borders. Project the
@@ -306,11 +309,11 @@ vec3 lt_end_black_hole_sky(vec3 direction, vec3 ambient) {
     vec3 observer = cameraPosition - lt_end_origin;
     vec3 to_lens = lt_bh_axis * lt_lens_distance - observer;
     float distance_to_lens = max(length(to_lens), 0.001);
-    vec3 axis = distance_to_lens > 0.001 ? to_lens / distance_to_lens : lt_bh_axis;
+    vec3 axis = ltEndAxis();
     vec3 horizontal = cross(axis, vec3(0.0, 1.0, 0.0));
     vec3 right = dot(horizontal, horizontal) > 0.000001 ? normalize(horizontal) : lt_bh_right;
     mat3 frame = mat3(right, cross(right, axis), axis);
-    float angular_radius = clamp(0.094 * lt_lens_distance / distance_to_lens, 0.00001, 0.8);
+    float angular_radius = clamp(0.107 * lt_lens_distance / distance_to_lens, 0.00001, 0.8);
     vec3 image_ray = lt_bh_image_ray(direction, frame);
     // Derivatives are taken here, before any branch. In the sky map and in
     // reflections neighbouring rays are far apart, which blurs fine detail.
@@ -321,24 +324,23 @@ vec3 lt_end_black_hole_sky(vec3 direction, vec3 ambient) {
     vec2 sphere = ltOrbitSphere(origin, scene_ray, lt_planet_radius);
     float surface_distance = sphere.x > 0.0 ? sphere.x : (sphere.y > 0.0 ? sphere.y : 1e10);
     bool lens_visible = surface_distance == 1e10;
-
-
-
     vec3 color = vec3(0.0);
     if (lens_visible) {
         color = lt_end_black_hole_radiance(image_ray, direction, ambient, frame, angular_radius, pixel_angle);
         float cosine = max(dot(image_ray, axis), 0.0);
         float q = (1.0 - cosine * cosine) / max(cosine * cosine * ltOrbitSquare(angular_radius), 1e-10);
-        float veil = 0.52 * exp2(-q / 10.0) * mix(0.07, 0.24, smoothstep(0.28, 1.20, q));
+        // Diffuse forward scatter broadens the hot rim but leaves the
+        // interior translucent. Evaluate before the foreground planet
+        // and rings so the veil cannot shine through their silhouettes.
+        float fringe = exp2(-2.65 * ltOrbitSquare(q - 1.25));
+        float veil = 0.16 * exp2(-0.077 * q) + 0.43 * fringe;
         float vertical = dot(image_ray, frame[1]) / angular_radius;
-        float warm_wings = 0.034 * exp2(-0.16 * q - 1.3 * vertical * vertical)
+        float wings = 0.058 * exp2(-0.14 * q - 1.3 * vertical * vertical)
             * smoothstep(1.1, 4.2, q);
-        color += (vec3(0.80, 0.85, 1.0) * veil + vec3(1.0, 0.74, 0.49) * warm_wings)
-               * 1.22 * sqrt(1.15);
+        color += vec3(0.68, 0.75, 1.0) * veil + vec3(1.0, 0.76, 0.56) * wings;
     }
 
     color = lt_end_planet_and_rings(direction, color, origin, scene_ray, surface_distance, axis, pixel_angle);
-
 
     // Motes drift between the island and the sky. Against the night side of
     // the planet they would read as stars shining through it.
@@ -348,7 +350,7 @@ vec3 lt_end_black_hole_sky(vec3 direction, vec3 ambient) {
 }
 
 vec3 ltSkyFast(vec3 dir, vec3 sun, float day, float rain) {
-    vec3 axis = normalize(lt_bh_axis * lt_lens_distance + lt_end_origin - cameraPosition);
+    vec3 axis = ltEndAxis();
     float q = max(1.0 - dot(dir, axis), 0.0);
     return vec3(0.002, 0.003, 0.006) + vec3(0.61, 0.66, 0.85) * exp2(-29.0 * q);
 }

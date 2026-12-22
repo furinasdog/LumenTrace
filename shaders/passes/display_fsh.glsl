@@ -1,6 +1,10 @@
 #include "/lib/common.glsl"
 #include "/lib/wet_lens.glsl"
-uniform sampler2D colortex5,colortex6,colortex11;
+uniform sampler2D colortex5,colortex6,colortex11,colortex2;
+#ifdef LT_DOF
+uniform sampler2D colortex1;
+#include "/lib/defocus.glsl"
+#endif
 in vec2 ltUV;
 layout(location=0) out vec4 displayColor;
 vec3 ltTone(vec3 x){
@@ -19,7 +23,13 @@ void main(){
         blur=film.z*(3.65+log2(max(0.60,viewHeight/1080.0)));
     }
     vec2 lensUV=ltUV+film.xy;
-    vec3 rgb=textureLod(colortex5,lensUV,blur).rgb;
+    vec4 center=textureLod(colortex5,lensUV,blur);
+    vec3 rgb=center.rgb;
+#ifdef LT_DOF
+    // Mip-filtered film depth straddles multiple objects. Let the water
+    // film control the local blur wherever it obscures the lens.
+    if(blur<0.10)rgb=ltDefocus(lensUV,center,state.g);
+#endif
     if(LT_GLOW>0.001){
         vec3 nearBlur=textureLod(colortex5,lensUV,3.5).rgb;
         vec3 farBlur=textureLod(colortex5,lensUV,5.75).rgb;
@@ -63,6 +73,30 @@ void main(){
         vec3 surround=textureLod(colortex5,lensUV,5.45).rgb;
         rgb=mix(rgb,surround,0.24*film.z)+surround*(0.16*film.w);
     }
+#ifdef LT_OVERWORLD
+    // Estimate the open, sunlit part of the view independently of
+    // nearby diffuse walls. The scene-wide gain still drives recovery
+    // after the observer crosses an opening. No screen-space window mask.
+    float surround=texelFetch(colortex6,ivec2(1,0),0).r;
+    if(surround>0.001 && isEyeInWater==0){
+        float access=textureLod(colortex2,lensUV,0.0).w;
+        float viewOpen=center.a<=0.0 ? 1.0 :
+             smoothstep(4.0,14.0,center.a)*smoothstep(0.48,0.92,access);
+        float highlight=smoothstep(0.025,0.23,dot(rgb,ltLuma));
+        float room=mix(-0.66,-0.08,highlight);
+        float exterior=1.76-0.58*ltRain();
+        // Spread the radiance of bright openings into their surrounds.
+        // The average comes from the resolved scene, never the raw sun.
+        if(LT_GLOW>0.0){
+            float lod=clamp(log2(viewHeight*0.085),3.0,9.0);
+            vec3 local=textureLod(colortex5,lensUV,lod).rgb;
+            float y=dot(local,ltLuma);
+            float spill=smoothstep(0.08,0.39,y)*surround*LT_GLOW;
+            rgb+=0.14*spill*max(vec3(0),local-0.48*rgb)/(1.0+y);
+        }
+        exposure*=exp2(surround*mix(room,exterior,viewOpen));
+    }
+#endif
     vec3 mapped=ltTone(rgb*exposure*vec3(1.035,1.0,0.969));
     mapped=mix(vec3(dot(mapped,ltLuma)),mapped,0.97-0.115*ltRain());
     mapped*=1.0-0.83*ltSat(blindness+darknessFactor);

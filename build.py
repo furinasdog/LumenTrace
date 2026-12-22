@@ -8,6 +8,8 @@ ROOT = Path(__file__).resolve().parent
 DIMS = {"world0":"OVERWORLD", "world-1":"NETHER", "world1":"END"}
 PROGRAMS = {
     "shadow": ("shadow","shadow"),
+    "shadow_entities": ("shadow_dynamic","shadow"),
+    "shadow_block": ("shadow_dynamic","shadow"),
     "deferred": ("screen","indirect"),
     "deferred1": ("screen","light"),
     "composite": ("screen","resolve"),

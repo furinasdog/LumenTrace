@@ -39,8 +39,8 @@ class InterfaceTests(unittest.TestCase):
     def test_block_shadow_profiles(self):
         key = "LT_BLOCK_SHADOWS"
         profiles = validate.profile_options(self.files)
-        self.assertIn("#define " + key, self.files[validate.CONFIG].decode().splitlines())
-        for name, enabled in (("FAST", False), ("BALANCED", True), ("QUALITY", True)):
+        self.assertIn("//#define " + key, self.files[validate.CONFIG].decode().splitlines())
+        for name, enabled in (("FAST", False), ("BALANCED", False), ("QUALITY", True)):
             self.assertIs(profiles[name][key], enabled)
         props = self.files["shaders/shaders.properties"].decode()
         self.assertIn("#ifdef LT_BLOCK_SHADOWS\nshadowBlockEntities = true\n#else\n"

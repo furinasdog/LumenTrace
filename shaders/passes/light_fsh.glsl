@@ -304,8 +304,23 @@ void main(){
         vec3 glow=id==11 ? vec3(1.52,0.46,0.13) : (id==13?vec3(3.20,1.80,0.88):vec3(2.45));
         // Broad emitters need a shoulder before the exposure operator or
         // cool texels in a bright panel all converge on the same white.
+#ifdef LT_NETHER
+        // Warm fixtures already have an amber base texture. Split its
+        // local variation from the source spectrum to avoid tinting it
+        // twice. A dark texel is still dark, including non-emitting trim.
+        if(id==11){
+            float peak=max(a.r,max(a.g,a.b));
+            vec3 spectrum=ltEmitterTint(uint(id));
+            vec3 radiance=mix(a,peak*spectrum,0.24*hot);
+            rgb+=radiance*vec3(0.72,0.61,0.59)*hot;
+        }else{
+            if(id==12)glow*=0.42;
+            rgb+=a*glow*hot;
+        }
+#else
         if(id==12)glow*=0.59;
         rgb+=a*glow*hot;
+#endif
         emitter=ltPointEmitter(uint(id)) ? hot:0.0;
     }
     float metal=ltFixture(id,base.rgb,m.zw);
@@ -343,6 +358,12 @@ void main(){
     float veil=mix(smoothstep(0.43,0.93,sky),openPath,smoothstep(8.0,42.0,range));
     float air=0.83*rain*day*veil*(1.0-exp(-0.0044*max(0.0,range-5.0)));
     rgb=mix(rgb,vec3(0.38,0.44,0.54),air);
+#elif defined LT_END
+    // Forward scatter along the visible segment only. Preserve nearby
+    // silhouettes and the colour difference between key and ambient.
+    float cone=exp2(-8.0*max(0.0,1.0-dot(ray,sun)));
+    float air=(1.0-exp(-range*0.0055))*cone;
+    rgb=mix(rgb,vec3(0.245,0.212,0.172),air);
 #elif defined LT_NETHER
     // A short column scatters little airlight. Average the hemispheres
     // near the eye before converging on the distant volcanic haze.

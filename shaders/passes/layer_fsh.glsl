@@ -22,7 +22,8 @@ void main(){
     gl_FragDepth=ltId==10 ? clamp(0.5+0.5*ltNativeClipZ*gl_FragCoord.w,0.0,1.0)
                           : gl_FragCoord.z;
 #endif
-    vec4 t=texture(gtexture,ltTex)*ltColor;
+    vec4 texel=texture(gtexture,ltTex);
+    vec4 t=texel*ltColor;
     vec3 sun=ltSolar();
     float day=ltDay(sun),rain=ltRain();
     vec2 uv=gl_FragCoord.xy/vec2(viewWidth,viewHeight);
@@ -44,29 +45,41 @@ void main(){
     if(ltId==9){
         vec3 ray=normalize(ltPos-ltEye());
         float edge=1.0-clamp(abs(dot(n,ray)),0.0,1.0);
-        float f=0.022+0.48*edge*edge*edge*edge*edge;
-        float tint=alpha*(0.18+0.18*alpha);
-        alpha=f+(1.0-f)*tint;
-        // Only the diffusing portion of the pane carries a surface
-        // tint. Do not add a second daylight term to the transmitted view.
+        float f=0.024+0.56*edge*edge*edge*edge*edge;
+        // Optical density follows the unlit pigment. Vertex shading must
+        // not become an extra absorbing layer at every corner of the pane.
+        float path=texel.a*(2.8+0.92*edge*edge);
+        vec3 trans=exp2(-path*(0.48+1.04*(1.0-texel.rgb)));
+        float neutral=min(trans.r,min(trans.g,trans.b));
+        // Premultiplied blending can transmit one scalar to deeper layers.
+        // Reconstruct only the excess colour from the opaque background.
+        vec3 transmitted=(trans-vec3(neutral))*texelFetch(colortex8,ivec2(gl_FragCoord.xy),0).rgb;
         vec3 field=ltAmbientField(n.y,ltLevel.y,day,rain)+ltLampField(ltLevel.x,0.0);
-        value=t.rgb*t.rgb*(field+vec3(0.002));
-        value=mix(value,vec3(dot(value,ltLuma)),0.18);
+        vec3 scatter=t.rgb*t.rgb*field*(1.0-trans)*(0.034+0.14*alpha*alpha);
         vec3 direction=reflect(ray,n);
         vec3 reflected=ltSkyFast(direction,sun,day,rain)*ltLevel.y*ltLevel.y
             *mix(0.22,1.0,smoothstep(-0.32,0.25,direction.y));
 #ifdef LT_REFLECT
-        vec3 plane=dot(ray,n)>0.0 ? -n:n;
-        mat3 toView=mat3(gbufferModelView);
-        float hitTravel;
-        vec4 hit=ltScreenReflection((gbufferModelView*vec4(ltPos,1)).xyz,toView*direction,toView*plane,hitTravel);
-        if(hit.a<0.99 && dot(ltPos,ltPos)<1600.0){
-            vec4 offscreen=ltVoxelReflection(ltPos,plane,direction,sun,day,rain,0.28);
-            reflected=mix(reflected,offscreen.rgb,offscreen.a);
+        // Trace only where the reflection carries visible energy. Fade
+        // toward the environment before the voxel footprint runs out.
+        float trace=smoothstep(0.026,0.065,f);
+        if(trace>0.0){
+            vec3 plane=dot(ray,n)>0.0 ? -n:n;
+            mat3 toView=mat3(gbufferModelView);
+            float hitTravel;
+            vec4 hit=ltScreenReflection((gbufferModelView*vec4(ltPos,1)).xyz,toView*direction,toView*plane,hitTravel);
+            float support=trace*(1.0-smoothstep(484.0,1600.0,dot(ltPos,ltPos)));
+            if(hit.a<0.99 && support>0.0){
+                vec4 offscreen=ltVoxelReflection(ltPos,plane,direction,sun,day,rain,0.32);
+                reflected=mix(reflected,offscreen.rgb,offscreen.a*support);
+            }
+            reflected=mix(reflected,hit.rgb,hit.a*trace);
         }
-        reflected=mix(reflected,hit.rgb,hit.a);
 #endif
-        value=mix(value,reflected,f/max(alpha,0.001));
+        // Limit unresolved HDR peaks without clipping individual channels.
+        reflected/=1.0+0.38*dot(reflected,ltLuma);
+        layer=vec4((transmitted+scatter)*(1.0-f)+f*reflected,1.0-neutral*(1.0-f));
+        return;
     }
 #endif
     layer=vec4(value*alpha,alpha);

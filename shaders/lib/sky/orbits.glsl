@@ -7,15 +7,13 @@ const vec3 lt_bh_up = cross(lt_bh_right, lt_bh_axis);
 // Planet and ring in a frame of (right, up, forward). Forward is the horizontal
 // direction to the black hole and one unit is lt_scene_scale blocks.
 //
-// From the island the black hole stands 8 degrees above the ring plane and 21.5
-// degrees outside the planet's limb, so its dark core and disk are whole and
-// only the lower lensed arc dips into the mist of the dust band. Nearer the
-// ring plane the band veils the core; nearer the planet its limb cuts a wing of
-// the disk, which reaches 18.7 degrees sideways.
+// From the island the light sits just above the ring plane. The
+// planet can occult a wing of the disk but leaves the core visible.
+// Both bodies stay in the same world frame as the directional shadow.
 const float lt_scene_scale = 8192.0;
-const vec3 lt_planet_center = vec3(-3.34, 1.50, 1.61);
+const vec3 lt_planet_center = vec3(-3.09, 1.22, 2.75);
 const float lt_planet_radius = 2.52;
-const vec3 lt_ring_normal = normalize(vec3(0.406, 0.906, -0.115));
+const vec3 lt_ring_normal = normalize(vec3(0.232, 0.955, -0.204));
 // Horizontal direction in the ring plane; fixes the azimuth of the ring pattern.
 const vec3 lt_ring_tangent = normalize(vec3(lt_ring_normal.z, 0.0, -lt_ring_normal.x));
 const vec3 lt_ring_bitangent = cross(lt_ring_normal, lt_ring_tangent);
@@ -159,7 +157,7 @@ vec3 lt_planet_albedo(float latitude, float longitude, float width) {
     vec2 fine = textureLod(noisetex, vec2(6.0 * turn, 7.0 * flow + 0.11) * 0.125, 0.0).rg - 0.5;
     fine *= 1.0 - smoothstep(0.12, 0.45, width * (7.0 * 32.0));
     float bent = flow + 0.005 * fine.r;
-    float zones = lt_ring_lanes(0.5 * bent + 3.7, 0.5 * width, 3, 0.38);
+    float zones = mix(0.5, lt_ring_lanes(0.5 * bent + 3.7, 0.5 * width, 2, 0.38), 0.35);
     // An oval storm 14 degrees south of the equator, in a frame that turns with the clouds.
     vec2 oval = vec2(fract(turn) - 0.5, latitude + 0.24) / vec2(0.036, 0.052);
     float storm = exp2(-dot(oval, oval));
@@ -226,7 +224,7 @@ vec3 lt_end_planet_and_rings(vec3 direction, vec3 background, vec3 origin, vec3 
     if (span.y <= span.x) return color;
 
     const float extinction = 0.38;
-    const int dust_samples = 5;
+    const int dust_samples = 4;
     float step_length = (span.y - span.x) / float(dust_samples);
     // Dense lanes settle near the middle of the diffuse layer. A primitive of
     // (1 + u*u)^(-3/2) integrates this thin component exactly in each segment.
@@ -238,19 +236,21 @@ vec3 lt_end_planet_and_rings(vec3 direction, vec3 background, vec3 origin, vec3 
     float phase_denominator = max(1.49 - 1.40 * dot(direction, lens_axis), 0.09);
     float forward_lobe = 0.09 / phase_denominator;
     forward_lobe *= sqrt(forward_lobe);
-    float direct_light = 1.15 * (0.07 + 1.42 * forward_lobe);
+    float direct_light = 0.058 + 1.18 * forward_lobe;
     float lit_face = dot(light, lt_ring_normal);
     vec2 lane_plane = vec2(dot(middle, lt_ring_tangent), dot(middle, lt_ring_bitangent));
     float lane_radius = length(lane_plane);
     // The lanes are not quite circles: a slow change of radius with azimuth.
     float winding = textureLod(noisetex, vec2(lane_radius * 0.048, lane_plane.y * 0.008), 0.0).r;
     float lane_phase = lane_radius + 0.006 * winding;
-    float filter_width = max(fwidth(lane_radius), 0.00001);
-    float comb = lt_ring_lanes(lane_phase, filter_width, 6, 0.74);
+    // Project the angular footprint to the ring plane. Derivatives of
+    // lane_radius are undefined after the divergent slab intersections.
+    float filter_width = pixel_angle * mid_distance / (lt_planet_radius * max(0.05, abs(slope)));
+    float comb = lt_ring_lanes(lane_phase, filter_width, 4, 0.48);
     float lane_envelope = smoothstep(1.16, 1.31, lane_radius) * (1.0 - smoothstep(2.15, 3.16, lane_radius));
     float division = 1.0 - 0.53 * exp2(-ltOrbitSquare((lane_radius - 1.68) / 0.030));
     float lane_column = lane_envelope * division
-        * mix(1.12 * comb * comb, 0.10 + 0.31 * comb, forward_lobe);
+        * mix(0.10 + 0.48 * comb, 0.16 + 0.18 * comb, forward_lobe);
     const float lane_height = 0.0055 * lt_planet_radius;
     float u = (height + span.x * slope) / lane_height;
     float primitive = u * inversesqrt(1.0 + u*u);
@@ -267,9 +267,9 @@ vec3 lt_end_planet_and_rings(vec3 direction, vec3 background, vec3 origin, vec3 
         float midplane = 0.017 * (grain.r - 0.5) + 0.007 * plane.y;
         float z = (dot(p, lt_ring_normal) - midplane) / 0.045;
         float breadth = exp2(-2.4 * z * z);
-        // The five samples of a ray are far apart: only zones wider than
+        // The samples of a ray are far apart: only zones wider than
         // their spacing can show in the diffuse layer.
-        float lanes = 0.54 + 0.9 * (0.62 * (lt_ring_lanes(radius, sample_width, 2, 0.74) - 0.5)
+        float lanes = 0.54 + 0.57 * (0.62 * (lt_ring_lanes(radius, sample_width, 1, 0.48) - 0.5)
                                                  + 0.24 * (grain.r - 0.5));
         lanes *= 1.0 - 0.45 * exp2(-ltOrbitSquare((radius - 1.69) / 0.033));
         float density = envelope * breadth * mix(lanes, 0.55 + 0.08 * (grain.g - 0.5), 0.76 * forward_lobe);
@@ -291,8 +291,8 @@ vec3 lt_end_planet_and_rings(vec3 direction, vec3 background, vec3 origin, vec3 
         float overburden = 1.0 - smoothstep(-1.4, 1.4, z * sign(lit_face));
         float self_shadow = exp(-0.34 * envelope * overburden / max(abs(lit_face), 0.18));
         vec3 tint = mix(vec3(0.50, 0.44, 0.37), vec3(0.93, 0.84, 0.69), 0.42 * grain.g + 0.54 * forward_lobe);
-        scattered += transmission * (1.0 - t) * tint * (0.22 + direct_light * planet_shadow * self_shadow);
+        scattered += transmission * (1.0 - t) * tint * (0.145 + direct_light * planet_shadow * self_shadow);
         transmission *= t;
     }
-    return transmission * color + scattered * (0.51 * 1.34 / extinction);
+    return transmission * color + scattered * (0.48 / extinction);
 }

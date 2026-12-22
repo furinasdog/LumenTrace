@@ -16,10 +16,10 @@ class WetLensTests(unittest.TestCase):
     def test_event_uses_persistent_single_pixel_and_real_time(self):
         meter = self.source("passes/meter_fsh.glsl")
         resolve = self.source("passes/resolve_fsh.glsl")
-        self.assertIn("size.buffer.colortex6 = 1 1", self.source("shaders.properties"))
+        self.assertIn("size.buffer.colortex6 = 2 1", self.source("shaders.properties"))
         self.assertIn("colortex6Clear = false", resolve)
         self.assertIn("colortex6Format = RGBA32F", resolve)
-        self.assertIn("vec4(adapted,scene,age,seed)", meter)
+        self.assertIn("vec4(adapted,focus,age,seed)", meter)
         self.assertRegex(meter, r"isEyeInWater == 1\)\s*\{\s*age=-1.0;")
         self.assertIn("isEyeInWater == 0 && frameCounter > 1", meter)
         self.assertIn("state.b == -1.0", meter)

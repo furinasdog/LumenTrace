@@ -60,9 +60,19 @@ vec3 ltPointLight(vec3 p, vec3 normal, float block, float day, float sky,
         if(reach>0.0 && ltVoxWalk(origin,dir,7,reach,face,t)!=0u)continue;
         energy+=ltEmitterTint(kind)*importance[j];
     }
+    float adaptation=1.0-0.74*day*smoothstep(0.72,1.0,sky);
+#ifdef LT_OVERWORLD
+    // A hard handoff from scalar fill to directional light can darken
+    // the wall as a lamp enters view. Replace only energy actually traced,
+    // leaving a narrow warm pool around an unobstructed source.
+    vec3 point=(0.164*LT_POINT_LIGHTS*gain*adaptation)*energy/(1.0+0.22*dot(energy,ltLuma));
+    float resolved=dot(point,ltLuma);
+    share=resolved/(0.15+resolved);
+    return point;
+#else
     float peak=max(energy.r,max(energy.g,energy.b));
     share=min(1.0,LT_POINT_LIGHTS)*gain*smoothstep(0.0,0.14,peak);
-    float adaptation=1.0-0.74*day*smoothstep(0.72,1.0,sky);
     return (0.148*LT_POINT_LIGHTS*gain*adaptation)*energy/(1.0+0.12*dot(energy,ltLuma));
+#endif
 }
 #endif

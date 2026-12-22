@@ -112,7 +112,7 @@ def tasks(files, matrix):
             "LT_GI_RAYS": "0", "LT_WATER_STEPS": "0", "LT_CLOUD_STEPS": "3",
             "LT_POINT_LIGHTS": "0.0", "LT_CONTACT": "0.0", "LT_LAMP_HALO": "0.0",
             "LT_LENS_DROPS": "0.0", "LT_LEAF_WIND": "0.0", "LT_GROUND_FILTER": "0.0",
-            "LT_TEMPORAL": False, "LT_REFLECT": False,
+            "LT_DOF": False, "LT_TEMPORAL": False, "LT_REFLECT": False,
         }
     for variant, options in variants.items():
         configured = configure(files, options)

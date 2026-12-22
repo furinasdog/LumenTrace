@@ -58,13 +58,47 @@ class IrradianceTests(unittest.TestCase):
         self.assertIn("ltLampField(lamp,pointShare)", self.vox)
         self.assertIn("ltLampField(lm.z,0.0)", probes)
         gains = re.findall(r"gain = ([\d.]+) \+ ([\d.]+) \* pool( \* level \* level)?;", self.model)
-        self.assertEqual(len(gains), 2)
+        self.assertEqual(len(gains), 3)
         for tail, core, narrow in gains:
             energy = [x**4 * (float(tail) + float(core) * x**(6 if narrow else 4))
                       for x in (i / 15 for i in range(16))]
             self.assertEqual(energy[0], 0.0)
             self.assertEqual(energy, sorted(energy))
             self.assertLess(energy[8], 0.05 * energy[15])
+
+    def test_resolved_lamp_cannot_darken_a_wall(self):
+        points = self.files["shaders/lib/vox/points.glsl"].decode()
+        shoulder = float(re.search(r"share=resolved/\(([\d.]+)\+resolved\)", points)[1])
+        replace = float(re.search(r"1.0 - ([\d.]+) \* share", self.model)[1])
+        lamp = self.model.split("vec3 ltLampField")[1].split("#ifdef LT_OVERWORLD")[1]
+        tail, core = map(float, re.search(r"gain = ([\d.]+) \+ ([\d.]+)", lamp).groups())
+        # Maximum unresolved luminance, white surface and full light level.
+        diffuse = (tail + core) * (0.2126 + 0.7152 * 0.56 + 0.0722 * 0.27)
+        totals = [diffuse * (1 - replace * p / (shoulder + p)) + p
+                  for p in (i / 512 for i in range(513))]
+        self.assertEqual(totals, sorted(totals))
+
+    def test_pane_colour_uses_only_excess_transmission(self):
+        layer = self.files["shaders/passes/layer_fsh.glsl"].decode()
+        self.assertIn("trans-vec3(neutral)", layer)
+        self.assertIn("1.0-neutral*(1.0-f)", layer)
+        def coefficients(pattern):
+            return map(float, re.search(pattern, layer).groups())
+
+        base, grazing = coefficients(r"float f=([\d.]+)\+([\d.]+)\*edge")
+        normal, slope = coefficients(r"path=texel.a\*\(([\d.]+)\+([\d.]+)\*edge")
+        clear, dye = coefficients(r"trans=exp2\(-path\*\(([\d.]+)\+([\d.]+)\*")
+        for pigment in ((1, 1, 1), (0.4, 0.6, 0.85), (0.5, 0.02, 0.1)):
+            for edge in (0, 0.5, 1):
+                f = base + grazing * edge**5
+                path = 0.4 * (normal + slope * edge**2)
+                trans = [2**(-path * (clear + dye * (1 - x))) for x in pigment]
+                alpha = 1 - min(trans) * (1 - f)
+                self.assertTrue(0 < alpha < 1)
+                for t in trans:
+                    transmitted = 1 - alpha + (t - min(trans)) * (1 - f)
+                    self.assertAlmostEqual(transmitted, t * (1 - f))
+                    self.assertLessEqual(transmitted + f, 1.0)
 
     def test_twilight_fill_does_not_flip_with_the_key(self):
         self.assertIn("solar=ltSolarWeight(sun)", self.light)
