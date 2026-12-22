@@ -47,6 +47,26 @@ class WaterTests(unittest.TestCase):
         self.assertTrue({"kelp", "kelp_plant", "tall_seagrass", "seagrass"} <= set(plants))
         self.assertIn("if(id==2||", shader("lib/vox/write.glsl"))
 
+    def test_aperture_opens_only_at_a_visible_upper_interface(self):
+        code = shader("lib/water.glsl")
+        self.assertIn("floatclearance=pos.y-ltEye().y", code)
+        self.assertIn("if(underwater&&plane.y<-0.85&&rd.y>0.0&&clearance>=0.0)", code)
+        self.assertIn("exposed=textureLod(colortex8,uv,0.0).rgb", code)
+        self.assertLess(code.index("returnexposed;"), code.index("ssr=ltScreenReflection"))
+        self.assertIn("returnmix(submerged,exposed,airCover);", code)
+        self.assertIn("!underwater&&plane.y>0.85&&rd.y<0.0&&clearance<=0.0", code)
+        self.assertIn("mix(radiance,exposed,bedCover)", code)
+        bounds = re.search(r"cover=1.0-smoothstep\(([.\d]+)\*near,([.\d]+)\*near,clearance", code)
+        a, b = map(float, bounds.groups())
+        self.assertTrue(0 < a < b)
+        def coverage(distance):
+            u = min(1.0, max(0.0, (distance / 0.05 - a) / (b - a)))
+            return 1.0 - u*u*(3.0-2.0*u)
+        self.assertEqual(coverage(0.016), 1.0)
+        self.assertEqual(coverage(0.15), 0.0)
+        values = [coverage(i / 1000) for i in range(151)]
+        self.assertTrue(all(0 <= x - y < 0.06 for x, y in zip(values, values[1:])))
+
     def test_close_surface_survives_clip_without_occluding_the_bank(self):
         geometry = shader("passes/geometry_vsh.glsl")
         layer = shader("passes/layer_fsh.glsl")

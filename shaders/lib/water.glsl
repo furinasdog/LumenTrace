@@ -220,10 +220,48 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     vec3 planeView = toView * plane;
     bool underwater = isEyeInWater == 1;
     float incidence = clamp(-dot(plane, rd), 0.0, 1.0);
+    // Approximate the finite viewing aperture as it pierces the interface.
+    // Use the perpendicular separation, independent of camera pitch and
+    // projection. Only a visible, upward exit can expose the air side.
+    float access = clamp(skylight, 0.0, 1.0);
+    float clearance = pos.y - ltEye().y;
+    float airCover = 0.0;
+    float bedCover = 0.0;
+    vec3 exposed = vec3(0.0);
+    float skim = 0.0;
+#ifndef LT_COMPOSITE
+    if (underwater && plane.y < -0.85 && rd.y > 0.0 && clearance >= 0.0) {
+        skim = 1.0 - smoothstep(0.02, 0.56, clearance);
+        float cover = 1.0 - smoothstep(0.38 * near, 1.55 * near, clearance);
+        if (cover > 0.0) {
+            vec2 film = ltWaveField((pos.xz + mod(cameraPosition.xz, 1024.0)) * (13.0 / 1024.0)
+                                  + (frameTimeCounter / 3600.0) * vec2(-14.0, 9.0));
+            float edge = rd.y + 0.014 * film.x;
+            airCover = cover * smoothstep(0.003, 0.061, edge);
+            // Unshifted opaque colour is already occlusion tested by the
+            // depth of this water fragment. Keep the original water depth.
+            exposed = textureLod(colortex8, uv, 0.0).rgb;
+            if (airCover >= 0.999) return exposed;
+        }
+    } else if (!underwater && plane.y > 0.85 && rd.y < 0.0 && clearance <= 0.0) {
+        // The complementary part of the aperture still sees directly
+        // into the volume for the first few centimetres above the water.
+        bedCover = (1.0 - smoothstep(0.38 * near, 1.75 * near, -clearance))
+                 * smoothstep(0.003, 0.061, -rd.y);
+        if (bedCover > 0.0) {
+            float z = textureLod(depthtex1, uv, 0.0).r;
+            float lengthInWater = z < 1.0 ? length(ltWaterView(uv, z) - view) : 128.0;
+            vec3 bed = textureLod(colortex8, uv, 0.0).rgb;
+            vec3 incoming = ltWaterTransmission(min(14.0, -rd.y * lengthInWater));
+            exposed = mix(ltWaterScatter(day), bed * mix(vec3(1.0), incoming, access),
+                          ltWaterTransmission(lengthInWater));
+            if (bedCover >= 0.999) return exposed;
+        }
+    }
+#endif
     float footprint = 2.0 * length(view - ltViewOffset()) /
         max(1.0, viewHeight * gbufferProjection[1][1] * max(0.055, incidence));
     vec2 capillary;
-    float access = clamp(skylight, 0.0, 1.0);
     float wet = rain * smoothstep(0.78, 0.98, access);
     vec2 slope = ltWaterSlope(pos.xz, footprint, wet, capillary);
     float waveGain = underwater ? mix(0.26, 0.65, smoothstep(0.38, 0.73, incidence)) : 0.91;
@@ -232,14 +270,21 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     // Short ripples broaden the reflected scene. Keep refraction on
     // the lower-frequency normal so the floor stays legible.
     vec3 mirrorN = n;
-    if (!underwater) {
+    if (underwater && skim > 0.0) {
+        // Footprints converge as the eye touches the plane. Resolve the
+        // short waves separately from the large slopes used at depth.
+        vec2 fine = ltWaveField((pos.xz + mod(cameraPosition.xz, 1024.0)) * (63.0 / 1024.0)
+                              + (frameTimeCounter / 3600.0) * vec2(-37.0, 18.0));
+        float amount = 0.034 * skim * smoothstep(0.02, 0.16, incidence);
+        mirrorN = normalize(n + vec3(fine.x, 0.0, fine.y) * amount);
+    } else if (!underwater) {
         float ripple = 0.022 * smoothstep(0.0, 0.20, incidence) * plane.y;
         mirrorN = normalize(n + vec3(capillary.x, 0.0, capillary.y) * ripple);
     }
     vec3 reflection = reflect(rd, mirrorN);
     // Keep the reflected ray on the camera side even at grazing incidence.
     reflection = normalize(reflection + plane * max(0.0, 0.002 - dot(plane, reflection)));
-    float mu = clamp(-dot(rd, mirrorN), 0.0, 1.0);
+    float mu = clamp(-dot(rd, underwater ? n : mirrorN), 0.0, 1.0);
     float loss = 1.0 - mu;
     float fresnel = 0.0204 + 0.9796 * loss * loss * loss * loss * loss;
     if (!underwater) {
@@ -299,10 +344,19 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
 #endif
     vec3 mirror = mix(environment, ssr.rgb, ssr.a);
     if (underwater) {
-        // Only the eye-to-interface leg remains for the resolve pass.
-        if (fresnel >= 0.9999) return mirror;
-        vec3 air = ltAirThroughWater(uv, view, incident, toView * n, planeView);
-        return mix(air, mirror, fresnel);
+        // Conserve the reflected energy in a broad scattered lobe near
+        // grazing angles. Never refract a ray beyond the critical angle.
+        float broad = 0.15 + 0.49 * skim + 0.21 * (1.0 - smoothstep(0.0, 0.24, incidence));
+        // Let the blurred rim dominate as the aperture opens so land
+        // and its inverted reflection cannot both be sharply visible.
+        broad += (1.0 - broad) * smoothstep(0.0, 0.34, airCover);
+        mirror = mix(mirror, ltWaterScatter(day), broad);
+        vec3 submerged = mirror;
+        if (fresnel < 0.9999) {
+            vec3 air = ltAirThroughWater(uv, view, incident, toView * n, planeView);
+            submerged = mix(air, mirror, fresnel);
+        }
+        return mix(submerged, exposed, airCover);
     }
 
     float path;
@@ -346,7 +400,8 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         radiance += vec3(1.0, 0.906, 0.758) * direct * gain;
     }
     float rainAir = 0.83*rain*day*(1.0-exp(-0.0044*max(length(pos-ltEye())-5.0,0.0)));
-    return max(mix(radiance,vec3(0.31,0.35,0.42),rainAir),vec3(0.0));
+    radiance = mix(radiance, vec3(0.31,0.35,0.42), rainAir);
+    return max(mix(radiance, exposed, bedCover), vec3(0.0));
 }
 
 #endif

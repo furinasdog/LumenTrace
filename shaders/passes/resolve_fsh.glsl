@@ -97,6 +97,9 @@ void main(){
             float curvature=abs(dot(rgb-mean,ltLuma))/(0.018+dot(hi-lo,ltLuma));
             rgb=mix(rgb,mean,0.48*farWeight*smoothstep(0.28,0.78,curvature));
             float weight=mix(0.81,0.36+0.18*farWeight,smoothstep(0.05,6.0,motion))*(1.0-0.65*opacity);
+            // A newly exposed air path has the same clamped front depth
+            // as a submerged ray near the lens. Discard that stale colour.
+            if(isEyeInWater==1 && opacity>0.995)weight*=smoothstep(near,5.0*near,d);
             vec3 slack=vec3(0.0025)+0.065*rgb;
             rgb=mix(rgb,clamp(history.rgb,lo-slack,hi+slack),weight);
         }
