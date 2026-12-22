@@ -20,6 +20,7 @@ uniform sampler2D noisetex;
 const vec3 ltLuma=vec3(0.2126,0.7152,0.0722);
 float ltSat(float v){return clamp(v,0.0,1.0);}
 #ifdef LT_END
+const float ltEndFarVisibility = 0.82;
 const vec3 lt_end_origin = vec3(0.0, 80.0, 0.0);
 const float lt_lens_distance = 131072.0;
 const vec3 lt_bh_axis = normalize(vec3(0.86, 0.28, 0.44));

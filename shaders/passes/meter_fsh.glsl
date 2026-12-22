@@ -20,7 +20,16 @@ void main(){
     float rain=ltRain();
     float desired=clamp(pow(0.18/max(0.009,scene),0.33),0.74,mix(2.7,1.22,day));
     float sky=clamp(float(eyeBrightnessSmooth.y)/240.0,0.0,1.0);
+#ifdef LT_OVERWORLD
+    // Avoid compensating for every stop lost at night. Preserve dark
+    // adaptation in unlit caves with no access to sky or block light.
+    float lamps=smoothstep(0.10,0.76,float(eyeBrightnessSmooth.x)/240.0);
+    float openSky=smoothstep(0.12,0.82,sky);
+    float ceiling=mix(2.7,mix(2.02,1.18,day),max(lamps,openSky));
+    desired=min(desired,ceiling);
+    desired*=1.0-0.14*lamps*(1.0-openSky);
     desired*=1.0-0.13*day*rain*(1.0-smoothstep(0.48,0.95,sky));
+#endif
     vec4 state=texelFetch(colortex6,ivec2(0),0);
     float previous=state.r;
     if(frameCounter<2 || !(previous>0.3&&previous<4.0))previous=desired;

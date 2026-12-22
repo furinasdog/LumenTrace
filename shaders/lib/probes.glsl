@@ -45,11 +45,14 @@ float ltScreenProbe(ivec2 pixel, vec3 p, vec3 n, float range, float day,
             // material colour. Only newly covered solid angle contributes.
             if(visibility>0.065 && LT_INDIRECT>0.0){
                 vec4 lm=texelFetch(colortex2,tap,0);
-                vec3 other=mat3(gbufferModelView)*ltNormal(lm.xy);
+                vec3 worldNormal=ltNormal(lm.xy);
+                vec3 other=mat3(gbufferModelView)*worldNormal;
                 float facing=max(dot(-v*inv,other),0.0);
                 vec3 texelColor=texelFetch(colortex1,tap,0).rgb;
-                vec3 source=vec3(0.30,0.37,0.46)*lm.w*lm.w*day+
-                            vec3(0.49,0.22,0.075)*pow(lm.z,4.0);
+                // Gather diffuse illumination alone. The voxel cache
+                // already traces the directional term at its hit point.
+                vec3 source=ltAmbientField(worldNormal.y,lm.w,day,ltRain());
+                source+=ltLampField(lm.z,0.0);
                 nearby+=texelColor*texelColor*source*facing*(visibility-horizon);
             }
             horizon=visibility;

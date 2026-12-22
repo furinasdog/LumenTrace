@@ -19,7 +19,12 @@ float ltVisible(vec3 pos,vec3 n,float access) {
     vec3 q=(shadowProjection*shadowModelView*vec4(p,1.0)).xyz;
 #endif
     float useMap=1.0-smoothstep(0.86,0.992,max(abs(q.z),length(q.xy)));
+#ifdef LT_END
+    // The orbital light does not use the Overworld skylight channel.
+    float distant=ltEndFarVisibility;
+#else
     float distant=smoothstep(0.79,0.998,access);
+#endif
     if(useMap<=0.0)return distant;
     vec3 s=ltWarp(q)*0.5+0.5;
     s.z-=0.000043+0.000033*(1.0-lightDot);

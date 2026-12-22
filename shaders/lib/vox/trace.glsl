@@ -2,6 +2,7 @@
 #define LT_VOX_TRACE
 
 #include "/lib/vox/field.glsl"
+#include "/lib/irradiance.glsl"
 uniform usampler3D ltVoxelSampler;
 
 // All traversal coordinates are in blocks. Camera movement within one block
@@ -111,34 +112,28 @@ vec3 ltVoxLit(uint word, vec3 face, vec3 sun, float day, float rain, float visib
     uint kind = (word >> 24u) & 31u;
     float lamp = float((word >> 16u) & 15u) / 15.0;
     float sky = float((word >> 20u) & 15u) / 15.0;
-    float lambert = max(0.0, dot(face, sun))*visibility;
-    vec3 irradiance;
-#ifdef LT_NETHER
-    irradiance = vec3(0.119, 0.066, 0.053) * (1.0 + 0.23 * face.y);
-#elif defined LT_END
-    irradiance = vec3(0.15, 0.14, 0.17) + vec3(1.52, 1.42, 1.17) * lambert;
-#else
-    // Sky light belongs to the hit, not the receiver. An overcast sky
-    // removes the direct term without making the lamp field stronger.
-    float upper = 0.69 + 0.31 * face.y;
-    vec3 dome = mix(vec3(0.018, 0.023, 0.035),
-                    mix(vec3(0.43, 0.57, 0.80), vec3(0.30, 0.34, 0.41), rain), day);
-    float sunAccess = smoothstep(0.69, 1.0, sky);
-    irradiance = dome * (upper * sky * sky)
-               + vec3(1.85, 1.61, 1.36) * (sunAccess * lambert * day * (1.0 - rain));
+    vec3 irradiance = ltAmbientField(face.y, sky, day, rain);
+#ifndef LT_NETHER
+    float angular = max(0.0, dot(face, ltKeyAxis(sun))) * visibility;
+    irradiance += ltKeySpectrum(sun) * (angular * ltBeamWeather(rain));
 #endif
-#ifdef LT_NETHER
-    vec3 lampTint=vec3(0.48,0.32,0.21);
-#else
-    vec3 lampTint=vec3(0.62,0.30,0.117);
-#endif
-    irradiance += lampTint * (lamp * lamp * lamp * lamp)*(1.0-0.47*pointShare);
+    irradiance += ltLampField(lamp,pointShare);
     vec3 colour = ltVoxAlbedo(word) * irradiance;
     if (ltPointEmitter(kind) || kind==13u || kind==19u) {
         float power=kind==13u ? 1.68 : (kind==19u ? 0.81 : 1.22);
         colour += ltEmitterTint(kind)*power;
     }
     return colour;
+}
+
+// Only uncached hits need a skylight proxy. Cached hits have their
+// own shadow test, including partial visibility through small openings.
+vec3 ltVoxFallback(uint word, vec3 face, vec3 sun, float day, float rain, float visibility) {
+#ifdef LT_OVERWORLD
+    float sky = float((word >> 20u) & 15u) / 15.0;
+    visibility *= smoothstep(0.53, 0.98, sky);
+#endif
+    return ltVoxLit(word, face, sun, day, rain, visibility, 0.0);
 }
 
 float ltVoxCoverage(vec3 p) {
@@ -172,7 +167,7 @@ vec4 ltVoxelReflection(vec3 pos, vec3 normal, vec3 reflectedDir,
         float support=1.0-smoothstep(0.052,0.155,r2);
         return vec4(1.55*ltEmitterTint(kind),weight*kernel*support);
     }
-    vec3 skyHit=ltVoxLit(word,face,sun,day,rain,1.0,0.0);
+    vec3 skyHit=ltVoxFallback(word,face,sun,day,rain,1.0);
     vec3 rgb=ltSurfaceReturn(hit,face,skyHit,cone*2.0);
     weight/=1.0+cone*0.67;
     return vec4(rgb,weight);
@@ -214,7 +209,7 @@ vec3 ltVoxelGI(ivec2 probe, vec3 pos, vec3 normal, vec3 sun, float day, float ra
         float t;
         uint word = ltVoxWalk(origin, ray, 16, 8.0, face, t);
         if (word != 0u) {
-            vec3 raw=ltVoxLit(word,face,sun,day,rain,1.0,0.0);
+            vec3 raw=ltVoxFallback(word,face,sun,day,rain,1.0);
             vec3 source=ltSurfaceReturn(origin+ray*t,face,raw,smoothstep(0.8,3.0,t));
             // Bound very bright hits before reconstruction. Preserve hue
             // and fade out the finite range of the short rays.

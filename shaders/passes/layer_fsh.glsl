@@ -1,5 +1,6 @@
 #include "/lib/common.glsl"
 #include "/lib/shadow.glsl"
+#include "/lib/irradiance.glsl"
 uniform sampler2D colortex8,depthtex1,gtexture;
 #include "/lib/sky.glsl"
 #ifdef LT_REFLECT
@@ -46,6 +47,10 @@ void main(){
         float f=0.022+0.48*edge*edge*edge*edge*edge;
         float tint=alpha*(0.18+0.18*alpha);
         alpha=f+(1.0-f)*tint;
+        // Only the diffusing portion of the pane carries a surface
+        // tint. Do not add a second daylight term to the transmitted view.
+        vec3 field=ltAmbientField(n.y,ltLevel.y,day,rain)+ltLampField(ltLevel.x,0.0);
+        value=t.rgb*t.rgb*(field+vec3(0.002));
         value=mix(value,vec3(dot(value,ltLuma)),0.18);
         vec3 direction=reflect(ray,n);
         vec3 reflected=ltSkyFast(direction,sun,day,rain)*ltLevel.y*ltLevel.y

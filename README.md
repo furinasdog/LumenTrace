@@ -1,10 +1,10 @@
-# LumenTrace 0.3.5
+# LumenTrace 0.3.6
 
-面向 Minecraft Java 版和 Iris 的独立光影包。以暖色灯光、清晰的窗景和自然水面为目标，支持 Voxy 远景。0.3.5 从本仓库直接构建，无需其他光影包。
+面向 Minecraft Java 版和 Iris 的独立光影包。以暖色灯光、清晰的窗景和自然水面为目标，支持 Voxy 远景。0.3.6 从本仓库直接构建，无需其他光影包。
 
 [下载发布版](https://github.com/furinasdog/LumenTrace/releases) · [更新记录](CHANGELOG.md) · [开发说明](CONTRIBUTING.md)
 
-将发行附件 `LumenTrace-0.3.5.zip` 放入实例的 `shaderpacks/`，在 Iris 中启用。目标环境为 Minecraft 1.21.11、Iris 1.10.7、支持 GLSL 4.30 和图像原子操作的 OpenGL 驱动。
+将发行附件 `LumenTrace-0.3.6.zip` 放入实例的 `shaderpacks/`，在 Iris 中启用。目标环境为 Minecraft 1.21.11、Iris 1.10.7、支持 GLSL 4.30 和图像原子操作的 OpenGL 驱动。
 
 ## 渲染管线
 

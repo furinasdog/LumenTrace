@@ -409,7 +409,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         if (word != 0u) {
             vec3 hit = origin + reflection * range;
             float confidence = support * ltVoxCoverage(hit) * (1.0 - smoothstep(9.0, 14.0, range));
-            vec3 fallback = ltVoxLit(word, face, sun, day, rain, 0.72, 0.0);
+            vec3 fallback = ltVoxFallback(word, face, sun, day, rain, 0.72);
             vec3 local = ltSurfaceReturn(hit, face, fallback, 0.08 * range);
             if (underwater) {
                 // Sky levels stored in the voxel field already darken with

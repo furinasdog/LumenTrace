@@ -40,7 +40,7 @@ void main(){
         vec3 surface=center+0.5*n;
         float visibility=1.0;
 #ifndef LT_NETHER
-        if(dot(n,sun)>0.0 && day>0.0 && rain<0.99)
+        if(dot(n,ltKeyAxis(sun))>0.0 && rain<0.99)
             visibility=ltVisible(surface,n,sky);
 #endif
         float share=0.0;

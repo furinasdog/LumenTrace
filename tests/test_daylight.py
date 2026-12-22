@@ -46,7 +46,7 @@ class DaylightTests(unittest.TestCase):
     def test_shoulder_keeps_detail_and_black_point(self):
         code = read("passes/light_fsh.glsl")
         shoulder = float(re.search(r"high=max.*?-([\d.]+)\);", code)[1])
-        gain = float(re.search(r"([\d.]+)\*day\*direct\*high", code)[1])
+        gain = float(re.search(r"([\d.]+)\*day\*sunlight\*high", code)[1])
         self.assertLess(gain * shoulder, 1.0)
         for direct in (0.0, 0.5, 1.0):
             xs = [i / 128 for i in range(513)]

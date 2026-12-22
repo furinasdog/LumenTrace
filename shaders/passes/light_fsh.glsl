@@ -104,7 +104,7 @@ void main(){
         color=vec4(flame,0.54*core);
         return;
     }
-    vec3 l=sun.y>0.0?sun:-sun;
+    vec3 l=ltKeyAxis(sun);
     float nl=max(dot(l,n),0.0);
     if(id==2)nl=mix(nl,0.44+0.42*abs(dot(l,n)),0.84);
     vec3 biasNormal=n;
@@ -137,7 +137,12 @@ void main(){
         a*=mix(0.87,0.60,float(id==3));
         a=mix(a,vec3(dot(a,ltLuma)),0.095);
     }
-    float visibility=nl>0.0&&rain<0.996&&!lod ? ltVisible(p,biasNormal,sky):smoothstep(0.75,0.985,sky);
+#ifdef LT_END
+    float farLight=ltEndFarVisibility;
+#else
+    float farLight=smoothstep(0.75,0.985,sky);
+#endif
+    float visibility=nl>0.0&&rain<0.996&&!lod ? ltVisible(p,biasNormal,sky):farLight;
     // Coarse faces omit gaps, limb shadows and occluded leaf layers.
     // Fade the direct component toward their average visible fraction.
     if(lod){
@@ -147,44 +152,27 @@ void main(){
             visibility*=ltLodSun(p,n,l,range);
 #endif
     }
-    float direct=visibility*nl*(1.0-rain)*(1.0-0.87*rain);
-    vec3 key=mix(vec3(0.042,0.063,0.114),mix(vec3(2.12,1.08,0.52),vec3(1.97,1.82,1.60),smoothstep(0.12,0.65,sun.y)),day);
+    float direct=visibility*nl*ltBeamWeather(rain);
+    vec3 key=ltKeySpectrum(sun);
+    vec3 ambient=ltAmbientField(n.y,sky,day,rain);
 #ifdef LT_OVERWORLD
-    // Longer slant paths attenuate low sunlight before it reaches a face.
-    key*=1.0-0.27*day*(1.0-smoothstep(0.08,0.54,sun.y));
+    ambient+=vec3(0.0022,0.0024,0.0031);
 #endif
-    float dome=env*(0.49+0.38*up+0.14*n.y);
-    vec3 ambient=mix(vec3(0.019,0.030,0.057),vec3(0.305,0.383,0.506),day)*dome;
-    // Cloud cover dims the source but widens the sky hemisphere.
-    ambient=mix(ambient,vec3(0.245,0.28,0.34)*dome*day+ambient*0.3,rain);
-    ambient+=vec3(0.049,0.044,0.041)*day*sky*(1.0-up)*(1.0-0.55*rain);
-    ambient+=vec3(0.0022,0.0024,0.0031)+nightVision*0.24;
-#ifdef LT_END
-    ambient=vec3(0.16,0.15,0.14)*(0.65+0.33*up);
-    key=vec3(3.2,3.06,2.55);
-#elif defined LT_NETHER
-    ambient=vec3(0.119,0.066,0.053)*(1.05-0.32*n.y);
-    key=vec3(0.0);
-#endif
+    ambient+=nightVision*0.24;
     // A sheltered lamp has a continuous pool in either weather. Its energy
     // never returns to night level as the last solar shadows disappear.
     float daylight=day*smoothstep(0.06,0.53,sky);
     float held=float(max(heldBlockLightValue,heldBlockLightValue2))/15.0;
     float pool=block*block*block*block;
     float nearLamp=pool*pool;
-    float lamp=(0.22*pool+0.42*nearLamp)*(1.0-0.42*daylight);
-    lamp*=1.0-0.44*rain*daylight*(1.0-0.56*nearLamp);
     float share=0.0;
     vec4 gathered=lod?vec4(0.0):ltGather(ltUV,range,n,share);
     // Only subtract energy represented by visible local sources. Held light
     // and extended emitters still need their own contribution.
     float carry=0.47*held/(1.0+0.38*range*range);
-    vec3 local=vec3(1.0,0.56,0.27)*(lamp*(1.0-0.47*share)+carry)*(0.84+0.16*n.y);
-#ifdef LT_NETHER
-    // Leave the source colour to the point field. The scalar lightmap
-    // also covers cool sources and cannot supply a second orange tint.
-    local*=vec3(0.76,1.04,1.72);
-#endif
+    vec3 lamp=ltLampField(block,share)*(1.0-0.42*daylight);
+    lamp*=1.0-0.44*rain*daylight*(1.0-0.56*nearLamp);
+    vec3 local=(lamp+vec3(1.0,0.56,0.27)*carry)*(0.84+0.16*n.y);
     vec3 indirect=gathered.rgb;
     bool grassTop=id==4 && n.y>0.5;
     bool receiver=!plant && !grassTop && id!=21 && !lod;
@@ -202,15 +190,17 @@ void main(){
     float skyPath=smoothstep(0.015,0.54,sky);
     float fill=day*skyPath*(1.0-0.75*rain)*(1.0-0.88*smoothstep(0.24,0.84,block));
     float occluded=1.0-smoothstep(0.63,1.0,sky);
-    float softLight=fill*(1.0-0.85*direct);
-    ambient+=vec3(0.144,0.161,0.187)*softLight*occluded*(0.88+0.26*n.y);
+    float solar=ltSolarWeight(sun);
+    float sunlight=solar*direct;
+    float softLight=fill*(1.0-0.85*ltSat(sunlight));
+    ambient+=vec3(0.104,0.127,0.155)*softLight*occluded*(0.88+0.26*n.y);
     float openShade=day*(1.0-rain)*smoothstep(0.72,0.99,sky)
-                    *(1.0-visibility*smoothstep(0.0,0.25,nl))*float(receiver);
+                    *(1.0-solar*visibility*smoothstep(0.0,0.25,nl))*float(receiver);
     ambient*=mix(vec3(1),vec3(0.33,0.335,0.435)*(0.89+0.70*up),openShade);
     // Open sky also illuminates the back of a wall. Retain local
     // contrast in a crevice without applying its horizon penalty twice.
     float relief=softLight*float(receiver);
-    ambient+=vec3(0.092,0.105,0.122)*(relief*openShade*(1.0-up));
+    ambient+=vec3(0.048,0.058,0.080)*(relief*openShade*(1.0-up));
     contact=mix(contact,sqrt(contact),0.84*relief);
     // Vertical surfaces in open shade can see the sky and the ground
     // even when the sun is occluded. Keep interiors and horizontal contact
@@ -222,11 +212,15 @@ void main(){
     float bounce=slope*skylit*fill*float(!plant && !grassTop && id!=21);
     // Only the unoccluded part of the hemisphere can contribute to a
     // vertical receiver. The normal controls the ground-facing fraction.
-    float skyReturn=0.092*bounce*sky*(1.0-0.86*direct);
+    float skyReturn=0.067*bounce*sky*(1.0-0.86*sunlight);
     float missing=max(0.0,skyReturn-0.76*dot(indirect,ltLuma));
     ambient+=vec3(1.03,1.0,0.91)*missing;
     float horizonLoss=slope*softLight*float(receiver)*(1.0-0.65*env);
     ambient*=1.0-0.31*horizonLoss;
+    // Sheltered daylight is a property of the sky path. It must
+    // not dim a local emitter after all sources have been combined.
+    float partial=day*(1.0-smoothstep(0.67,0.98,sky))*smoothstep(0.07,0.40,sky);
+    ambient*=1.0-partial*float(receiver)*(1.0-0.85*fill)*(0.38+0.15*rain);
     if(id==3){
         // Diffuse transmission is attenuated through successive crowns.
         float apertureLeaf=smoothstep(0.08,0.98,sky);
@@ -246,11 +240,12 @@ void main(){
         ambient+=key*vec3(1.0,0.81,0.57)*(scatter*leafSun*(1.0-visibility));
         key*=vec3(1.0,0.975,0.88)*(1.0+0.50*throughLeaf);
     }
-    // Sky-lit horizontal receivers lose a larger fraction of the dome
-    // near an occluder when there is no direct illumination to fill the gap.
-    contact*=exp2(-3.8*LT_CONTACT*openShade*up*gathered.a);
-    local*=1.0-0.88*openShade;
-    indirect*=1.0-0.44*openShade;
+    // The shadow map covers the sun, not luminaires. Keep the
+    // lightmap contribution tied to exterior daylight and allow
+    // independently shadow-tested point lights to survive in shade.
+    float exterior=day*(1.0-rain)*smoothstep(0.72,0.99,sky);
+    local*=1.0-0.63*exterior*(1.0-0.63*nearLamp);
+    indirect*=1.0-0.32*openShade*(1.0-share);
 #endif
 #ifdef LT_OVERWORLD
     // The return path is integrated later. Estimate the incoming water
@@ -270,16 +265,13 @@ void main(){
         }
     }
 #endif
-    vec3 diffuse=(ambient+local)*contact+indirect*mix(0.52,1.0,contact);
-    vec3 irradiance=diffuse*ao+key*direct*mix(0.64,1.0,ao);
-    // Distinguish a shaded receiver from a view of open land. Exposure
-    // belongs to the camera, while the lamp field belongs to the surface.
-    float shade=day*(1.0-smoothstep(0.67,0.98,sky))*smoothstep(0.07,0.40,sky);
-    float sheltered=shade*float(receiver);
-#ifdef LT_OVERWORLD
-    sheltered*=1.0-0.85*fill;
-#endif
-    irradiance*=1.0-sheltered*(0.38+0.15*rain)*(1.0-0.55*direct);
+    float apertureAO=ltAmbientVisibility(ao,contact);
+    // Screen probes already account for covered solid angle. Traced
+    // point lights also have their own blocker ray. Occlude the
+    // unresolved diffuse field, not the directional beam a second time.
+    vec3 diffuse=(ambient+local)*apertureAO
+                +indirect*mix(0.64+0.36*apertureAO,1.0,share);
+    vec3 irradiance=diffuse+key*direct;
     vec3 rgb=a*irradiance;
 #ifdef LT_OVERWORLD
     // Give dark reflectors a gentler toe in sky light. Compress the
@@ -289,7 +281,7 @@ void main(){
     toe*=1.0-0.63*slope*skyPath;
     if(id==3)toe*=0.29;
     float high=max(0.0,max(rgb.r,max(rgb.g,rgb.b))-0.48);
-    rgb*=(1.0+1.02*toe)/(1.0+0.32*day*direct*high);
+    rgb*=(1.0+1.02*toe)/(1.0+0.32*day*sunlight*high);
     // Light passing through a canopy is strongest around bright holes.
     // Weight the solar direction and attenuation, not the material hue.
     float forwardLight=ltSat(dot(ray,sun));
@@ -309,7 +301,7 @@ void main(){
     float emitter=0.0;
     if((id>=11&&id<=15) || id==19 || id==22){
         float hot=smoothstep(0.13,0.70,max(a.r,max(a.g,a.b)));
-        vec3 glow=id==11 ? vec3(1.52,0.46,0.13) : (id==13?vec3(3.6,2.7,1.2):vec3(2.45));
+        vec3 glow=id==11 ? vec3(1.52,0.46,0.13) : (id==13?vec3(3.20,1.80,0.88):vec3(2.45));
         // Broad emitters need a shoulder before the exposure operator or
         // cool texels in a bright panel all converge on the same white.
         if(id==12)glow*=0.59;
@@ -352,7 +344,12 @@ void main(){
     float air=0.83*rain*day*veil*(1.0-exp(-0.0044*max(0.0,range-5.0)));
     rgb=mix(rgb,vec3(0.38,0.44,0.54),air);
 #elif defined LT_NETHER
-    rgb=mix(rgb,ltSkyFast(ray,sun,day,rain),1.0-exp(-range*0.014));
+    // A short column scatters little airlight. Average the hemispheres
+    // near the eye before converging on the distant volcanic haze.
+    float transmission=exp(-range*0.012);
+    vec3 haze=ltSkyFast(ray,sun,day,rain);
+    vec3 diffuseFog=0.18*ltAmbientField(ray.y,sky,day,rain);
+    rgb=mix(mix(haze,diffuseFog,transmission),rgb,transmission);
 #endif
     color=vec4(max(rgb,vec3(0.0)),emitter);
 }

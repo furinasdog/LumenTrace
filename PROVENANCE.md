@@ -19,3 +19,12 @@ from [precomputed_atmospheric_scattering](https://github.com/ebruneton/precomput
 The [BSD-3-Clause notice](LICENSE.Bruneton) is included with the source and packaged shader.
 We normalize against isotropic scattering, use a fixed anisotropy and calculate a
 short analytic air column in the shader. No upstream precomputed tables are used.
+
+## Diffuse illumination
+
+The hemisphere integration in [three.js](https://github.com/mrdoob/three.js/blob/dev/src/renderers/shaders/ShaderChunk/lights_pars_begin.glsl.js)
+(MIT, blob cc8d78cc6aea58a118af86e6642a2bebca0924bf) and the treatment of overlapping
+occlusion in [Filament](https://github.com/google/filament/blob/main/shaders/src/surface_light_indirect.fs)
+(Apache-2.0, blob 55fd67a7035f408e23928b8333a3aa2600a9a45f) informed the lighting model.
+LumenTrace implements the math directly in its own scene, voxel and screen-probe passes.
+No three.js or Filament source files are bundled.

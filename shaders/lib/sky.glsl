@@ -166,7 +166,7 @@ vec4 ltSkyClouds(vec3 d, vec3 sun, float day, float rain) {
     vec3 topLight = mix(vec3(1.65, 1.59, 1.55), vec3(1.94, 1.18, 0.64), dawn);
     topLight = mix(topLight, vec3(0.50, 0.56, 0.68), rain);
     vec3 baseLight = mix(vec3(0.092, 0.108, 0.169), vec3(0.104, 0.135, 0.225), rain);
-    topLight = mix(vec3(0.040, 0.058, 0.116), topLight, day);
+    topLight = mix(vec3(0.023, 0.034, 0.064), topLight, day);
     baseLight = mix(vec3(0.006, 0.012, 0.026), baseLight, day);
     vec3 radiance = vec3(0.0);
     float through = 1.0;
@@ -240,7 +240,7 @@ vec3 ltSky(vec3 dir, vec3 sun, float day, float rain) {
         vec3 bodies = vec3(14.0, 12.5, 9.25) * sunDisk;
         bodies += vec3(0.62, 0.798, 1.09) * moonDisk;
         if (day < 0.68 && rain < 0.97) {
-            bodies += vec3(0.84, 0.9, 1.0) * (1.0 - smoothstep(0.015, 0.68, day)) * ltSkyStars(dir) * smoothstep(0.0, 0.35, dir.y);
+            bodies += vec3(0.48, 0.56, 0.69) * (1.0 - smoothstep(0.015, 0.68, day)) * ltSkyStars(dir) * smoothstep(0.0, 0.35, dir.y);
         }
         color += bodies * smoothstep(-0.07, 0.02, dir.y) * (1.0 - rain) * (1.0 - rain);
     }
