@@ -123,6 +123,12 @@ def tasks(files, matrix):
             sources = {ext: expand(configured, name + suffix)
                        for ext, suffix in (("vert", ".vsh"), ("frag", ".fsh"))}
             yield variant + "/" + name, sources
+            if matrix and name.endswith("/shadow"):
+                # Iris supplies the stage constant. Link both the guarded
+                # entity path and the fallback without relying on its ordinal.
+                head, body = sources["vert"].split("\n", 1)
+                vertex = head + "\n#define MC_RENDER_STAGE_ENTITIES 1\n" + body
+                yield variant + "/iris/" + name, dict(sources, vert=vertex)
     for world in build.DIMS:
         for layer in ("opaque", "translucent"):
             yield f"{world}/voxy_{layer}", {"frag": voxy_fragment(files, world, layer)}

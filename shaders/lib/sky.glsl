@@ -52,11 +52,31 @@ vec3 ltSkyFast(vec3 dir, vec3 sun, float day, float rain) {
     float h = max(mix(211.0, 188.0, rain) - cameraPosition.y, 0.0);
     float distanceToCloud = 2.0 * h / (dir.y + sqrt(dir.y * dir.y + 0.00078 * h));
     vec2 p = (cameraPosition.xz + dir.xz * distanceToCloud) / 95.0 + ltSkyWind();
-    float weather = 0.72 * ltSkyNoise(p) + 0.28 * ltSkyNoise(3.0 * p);
-    float cover = smoothstep(0.57, 0.84, weather + 0.47 * rain);
-    vec3 scatter = mix(vec3(0.012, 0.020, 0.039), vec3(0.99, 1.015, 1.095), day);
-    scatter *= 1.0 - 0.60 * rain;
-    return mix(air, scatter, cover * smoothstep(0.01, 0.18, dir.y));
+    float weather = ltSkyNoise(p);
+    float clearDay = smoothstep(0.0, 0.41, sun.y) * (1.0 - smoothstep(0.0, 0.92, rain));
+    vec3 diffuseSky = air;
+    if (clearDay < 1.0) {
+        float bank = 0.72 * weather + 0.28 * ltSkyNoise(3.0 * p);
+        float cover = smoothstep(0.57, 0.84, bank + 0.47 * rain);
+        vec3 scatter = mix(vec3(0.012, 0.020, 0.039), vec3(0.99, 1.015, 1.095), day);
+        scatter *= 1.0 - 0.60 * rain;
+        diffuseSky = mix(air, scatter, cover * smoothstep(0.01, 0.18, dir.y));
+    }
+    if (clearDay <= 0.0) return diffuseSky;
+
+    // At h = 1 / 2.24 the main cloud volume lands on one noise slice.
+    // Reuse that slice for the reflection without marching the bank again.
+    vec2 broad = mat2(3.0, 2.0, -2.0, 3.0) * p;
+    float eddy = ltSkyNoise(broad + vec2(0.55, -0.36) / 2.24 + vec2(57.0, 31.0)) - 0.50;
+    float elevation = smoothstep(0.01, 0.21, dir.y);
+    float mass = weather + mix(0.20, 0.43, elevation) * eddy;
+    float cover = smoothstep(0.54, 0.76, mass);
+    // Thin edges transmit sunlight. Thick columns reveal a cooler base,
+    // with less underside visible along shallow rays near the horizon.
+    float core = smoothstep(0.64, 1.02, mass);
+    float light = clamp(0.87 - 0.60 * core - 0.12 * elevation + 0.22 * eddy, 0.0, 1.0);
+    vec3 cloud = mix(vec3(0.198, 0.235, 0.341), vec3(1.65, 1.59, 1.55), light);
+    return mix(diffuseSky, mix(air, cloud, cover * elevation), clearDay);
 }
 
 float ltSkyStars(vec3 d) {

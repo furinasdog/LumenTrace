@@ -37,7 +37,18 @@ class WaterTests(unittest.TestCase):
         coeffs = re.search(r"column\*vec3\(([^)]+)\)", code)[1]
         red, green, blue = map(float, coeffs.split(","))
         self.assertLess(exp(-8 * red), exp(-8 * green))
-        self.assertLess(exp(-8 * green), exp(-8 * blue))
+        self.assertGreater(exp(-8 * green), exp(-8 * blue))
+        # Light crossing the upper column favours jade. For an extended
+        # sight line, the deep water absorbs more green than blue.
+        near, far = re.search(r"extinction=mix\(vec3\(([^)]+)\),vec3\(([^)]+)\),deep\)", code).groups()
+        shallow = list(map(float, near.split(",")))
+        deep = list(map(float, far.split(",")))
+        self.assertLess(shallow[1], shallow[2])
+        self.assertGreater(deep[1], deep[2])
+        for a, b in zip(shallow, deep):
+            self.assertTrue(0 < a < b)
+            self.assertLess(exp(-12 * b), 0.15)
+            self.assertGreater(exp(-0.5 * a), 0.9)
         self.assertGreater(exp(-0.5 * red), 0.90)
         self.assertLess(exp(-8 * blue), 0.65)
 
@@ -46,6 +57,13 @@ class WaterTests(unittest.TestCase):
         plants = re.search(r"^block\.10002 = (.+)$", groups, re.M)[1].split()
         self.assertTrue({"kelp", "kelp_plant", "tall_seagrass", "seagrass"} <= set(plants))
         self.assertIn("if(id==2||", shader("lib/vox/write.glsl"))
+
+    def test_dynamic_meshes_cast_shadows_without_filling_voxels(self):
+        shadow = shader("passes/shadow_vsh.glsl")
+        self.assertIn("blockSample=blockSample&&renderStage!=MC_RENDER_STAGE_ENTITIES;", shadow)
+        self.assertIn("if(blockSample)ltVoxelWrite(", shadow)
+        self.assertLess(shadow.index("ltVoxelWrite("), shadow.index("gl_Position="))
+        self.assertNotIn("return;", shadow)
 
     def test_aperture_opens_only_at_a_visible_upper_interface(self):
         code = shader("lib/water.glsl")
@@ -73,16 +91,22 @@ class WaterTests(unittest.TestCase):
         self.assertIn("ltSurfaceProximity(-clearance,plane.y)", water)
         self.assertIn("smoothstep(0.82,0.99,up)", water)
         a, b = map(float, re.search(r"1.0-smoothstep\(([.\d]+),([.\d]+),height\)", water).groups())
-        k = float(re.search(r"fresnel/=1.0\+([.\d]+)\*proximity\*fresnel;", water)[1])
-        def reflection(height):
+        k = float(re.search(r"fresnel\*=inversesqrt\(1.0\+([.\d]+)\*proximity\*fresnel\*fresnel\)", water)[1])
+
+        def reflection(height, f=1.0):
             u = min(1.0, max(0.0, (height - a) / (b - a)))
             proximity = 1.0 - u*u*(3.0 - 2.0*u)
-            return 1.0 / (1.0 + k * proximity)
-        self.assertLess(reflection(0.15), 0.20)
+            return f / (1.0 + k * proximity * f*f)**0.5
+
+        self.assertLess(reflection(0.15), 0.40)
         self.assertAlmostEqual(reflection(1.5), 1.0)
-        values = [reflection(i / 1000) for i in range(1501)]
-        self.assertTrue(all(0.0 <= y - x < 0.01 for x, y in zip(values, values[1:])))
-        self.assertLess(water.index("fresnel/="), water.index("ssr=ltScreenReflection"))
+        # Do not erase dim ripples by uniformly scaling all angles.
+        self.assertGreater(reflection(0.15, 0.1), 0.09)
+        self.assertGreater(reflection(0.15, 0.5), 0.25)
+        for values in ([reflection(i / 1000) for i in range(1501)],
+                       [reflection(0.15, i / 1000) for i in range(1001)]):
+            self.assertTrue(all(0.0 <= y - x < 0.01 for x, y in zip(values, values[1:])))
+        self.assertLess(water.index("fresnel*=inversesqrt"), water.index("ssr=ltScreenReflection"))
 
     def test_close_surface_survives_clip_without_occluding_the_bank(self):
         geometry = shader("passes/geometry_vsh.glsl")

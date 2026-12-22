@@ -5,6 +5,9 @@ uniform sampler2D gtexture;
 #ifndef LT_BLOCK_SHADOWS
 uniform int blockEntityId;
 #endif
+#ifdef MC_RENDER_STAGE_ENTITIES
+uniform int renderStage;
+#endif
 in vec4 mc_Entity;
 in vec4 at_midBlock;
 in vec2 mc_midTexCoord;
@@ -23,7 +26,13 @@ void main(){
 #endif
     vec2 lm=clamp(((gl_TextureMatrix[1]*gl_MultiTexCoord1).xy-0.03125)*(16.0/15.0),0.0,1.0);
     ltTex=(gl_TextureMatrix[0]*gl_MultiTexCoord0).xy;
-    if (ltId>=1 && ltId<=19 || mc_Entity.x==0.0 || mc_Entity.x==-1.0)
+    // Dynamic meshes have no block centre. They still rasterize into
+    // the depth map, but must not turn into opaque one-block reflectors.
+    bool blockSample = (ltId >= 1 && ltId <= 19) || mc_Entity.x == 0.0 || mc_Entity.x == -1.0;
+#ifdef MC_RENDER_STAGE_ENTITIES
+    blockSample = blockSample && renderStage != MC_RENDER_STAGE_ENTITIES;
+#endif
+    if (blockSample)
         ltVoxelWrite(pos, at_midBlock, max(1,ltId), gl_Color.rgb, mc_midTexCoord.xy, lm, gtexture);
 #ifdef LT_OVERWORLD
     // Keep voxel occupancy fixed and animate only the shadow silhouette.
