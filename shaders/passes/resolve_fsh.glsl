@@ -45,23 +45,32 @@ void main(){
     vec3 view=ltViewRay(ltUV);
     float d=meta.w<0.0 ? ltDistance(view,meta.x):meta.x;
     float waterDepth=texelFetch(colortex9,xy,0).r;
-    bool distantWater=waterDepth>1.0;
+    float distanceToLayer=ltDistance(view,waterDepth);
+    bool distantWater=waterDepth>1.0 && overlay.a<0.995 && (d<=0.0 || distanceToLayer<d);
     if(distantWater){
         lightSeed=vec4(0);
-        vec4 glass=texelFetch(colortex4,xy,0);
-        float distanceToLayer=ltDistance(view,waterDepth);
         vec3 s=ltSolar();
         vec3 surface=ltWater(ltEye()+view*distanceToLayer,vec3(0,1,0),ltUV,s,ltDay(s),ltRain(),
                              0.98,0.90,vec3(0.26,0.45,0.89));
-        rgb=glass.rgb+surface*(1.0-glass.a);
+        rgb=overlay.rgb+surface*(1.0-overlay.a);
         d=distanceToLayer;
     }
-#ifdef LT_TEMPORAL
     // The moving water interface has a different parallax from its bed.
     if(overlay.a>0.995 && !distantWater){
         float front=texelFetch(depthtex0,xy,0).r;
         if(front<1.0)d=length(ltWaterView(ltUV,front)-ltViewOffset());
     }
+    // Form the current sample in the same medium as the history. Applying
+    // absorption after accumulation would attenuate old frames repeatedly.
+    vec3 transmission=vec3(1.0), scatter=vec3(0.0);
+    if(isEyeInWater==1){
+        float path=d>0.01?min(d,128.0):128.0;
+        transmission=ltWaterTransmission(path);
+        scatter=(1.0-transmission)*ltWaterScatter(ltDay(ltSolar()));
+        rgb=rgb*transmission+scatter;
+        lightSeed.rgb*=transmission;
+    }
+#ifdef LT_TEMPORAL
     vec3 prevPoint=ltEye()+view*d+(cameraPosition-previousCameraPosition);
     vec4 pastView=gbufferPreviousModelView*(d>0.0?vec4(prevPoint,1.0):vec4(view,0.0));
     vec4 clip=gbufferPreviousProjection*pastView;
@@ -74,7 +83,7 @@ void main(){
             vec3 sum=vec3(0.0);
             for(int axis=0;axis<4;++axis){
                 ivec2 tap=ivec2(1-(axis&1),axis&1)*(axis<2?1:-1);
-                vec3 c=ltCombined(clamp(xy+tap,ivec2(0),textureSize(colortex8,0)-1));
+                vec3 c=ltCombined(clamp(xy+tap,ivec2(0),textureSize(colortex8,0)-1))*transmission+scatter;
                 sum+=c;
                 lo=min(lo,c); hi=max(hi,c);
             }
@@ -93,10 +102,5 @@ void main(){
         }
     }
 #endif
-    if(isEyeInWater==1){
-        float path=d>0.01?min(d,128.0):80.0;
-        vec3 transmission=exp(-path*vec3(0.125,0.060,0.038));
-        rgb=mix(vec3(0.012,0.095,0.144)*(0.08+ltDay(ltSolar())),rgb,transmission);
-    }
     result=vec4(clamp(rgb,vec3(0.0),vec3(128.0)),min(64000.0,d));
 }

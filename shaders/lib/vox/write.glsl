@@ -2,7 +2,7 @@
 #define LT_VOX_WRITE
 
 // 96 x 64 x 96 R32UI, cleared by Iris before shadow rendering.
-// Bit fields (low to high): RGB565, lamp 4, sky 4, material 5, top slab 1.
+// Bit fields (low to high): RGB565, lamp 4, sky 4, material 5, shape flag 1.
 // A block can submit several quads. Max chooses one complete sample, favouring
 // exposed faces, so changing draw order cannot combine unrelated colours.
 layout(r32ui) uniform uimage3D ltVoxelImage;
@@ -23,11 +23,14 @@ void ltVoxelWrite(vec3 pos, vec4 midBlock, int id, vec3 tint, vec2 atlasUV,
     uvec3 rgb = uvec3(clamp(colour, 0.0, 1.0) * vec3(31, 63, 31) + 0.5);
     uvec2 levels = uvec2(clamp(lm, 0.0, 1.0) * 15.0 + 0.5);
     uint kind = (id > 0 && id <= 31) ? uint(id) : 1u;
+    // Fire shares a cutout pass. Keep the cool spectrum of soul fire in
+    // the light list. Bit 29 denotes a permeable cell for these emitters.
+    if (id == 14 && colour.b > colour.r) kind = 15u;
     // For a top slab only its upper edge is above the block midpoint.
-    uint top = uint(id == 16 && midBlock.y < -1.0);
+    uint shape = uint(id == 14 || (id == 16 && midBlock.y < -1.0));
     uint word = rgb.b | (rgb.g << 5u) | (rgb.r << 11u)
               | (levels.x << 16u) | (levels.y << 20u)
-              | (kind << 24u) | (top << 29u);
+              | (kind << 24u) | (shape << 29u);
     imageAtomicMax(ltVoxelImage, cell, word);
     if (LT_POINT_LIGHTS>0.0 && ltPointEmitter(kind)) {
         ivec3 offset=cell%3;

@@ -2,24 +2,32 @@
 #include "/lib/shadow.glsl"
 uniform sampler2D colortex8,depthtex1,gtexture;
 #include "/lib/sky.glsl"
-#include "/lib/water.glsl"
 #ifdef LT_REFLECT
 #include "/lib/vox/trace.glsl"
 #endif
+#include "/lib/water.glsl"
 in vec2 ltTex,ltLevel;
 in vec3 ltPos,ltN;
 in vec4 ltColor;
 flat in int ltId;
+#ifdef LT_GBUFFERS_WATER
+in float ltNativeClipZ;
+#endif
 /* RENDERTARGETS: 4 */
 layout(location=0) out vec4 layer;
 void main(){
+#ifdef LT_GBUFFERS_WATER
+    // Restore ordinary occlusion against terrain and translucent layers.
+    gl_FragDepth=ltId==10 ? clamp(0.5+0.5*ltNativeClipZ*gl_FragCoord.w,0.0,1.0)
+                          : gl_FragCoord.z;
+#endif
     vec4 t=texture(gtexture,ltTex)*ltColor;
     vec3 sun=ltSolar();
     float day=ltDay(sun),rain=ltRain();
     vec2 uv=gl_FragCoord.xy/vec2(viewWidth,viewHeight);
     vec3 n=dot(ltN,ltN)>0.1?normalize(ltN):vec3(0,1,0);
     if (ltId==10){
-        float light=ltVisible(ltPos,n,ltLevel.y);
+        float light=isEyeInWater==1 ? 0.0 : ltVisible(ltPos,n,ltLevel.y);
         layer=vec4(ltWater(ltPos,n,uv,sun,day,rain,ltLevel.y,light,ltColor.rgb),1.0);
         return;
     }
@@ -45,7 +53,8 @@ void main(){
 #ifdef LT_REFLECT
         vec3 plane=dot(ray,n)>0.0 ? -n:n;
         mat3 toView=mat3(gbufferModelView);
-        vec4 hit=ltScreenReflection((gbufferModelView*vec4(ltPos,1)).xyz,toView*direction,toView*plane);
+        float hitTravel;
+        vec4 hit=ltScreenReflection((gbufferModelView*vec4(ltPos,1)).xyz,toView*direction,toView*plane,hitTravel);
         if(hit.a<0.99 && dot(ltPos,ltPos)<1600.0){
             vec4 offscreen=ltVoxelReflection(ltPos,plane,direction,sun,day,rain,0.28);
             reflected=mix(reflected,offscreen.rgb,offscreen.a);

@@ -1,4 +1,5 @@
 #include "/lib/common.glsl"
+#include "/lib/wind.glsl"
 #if defined LT_GBUFFERS_TERRAIN || defined LT_GBUFFERS_TERRAIN_SOLID || defined LT_GBUFFERS_TERRAIN_CUTOUT || defined LT_GBUFFERS_WATER
 in vec4 mc_Entity;
 #endif
@@ -7,6 +8,9 @@ out vec2 ltTex,ltLevel;
 out vec3 ltPos,ltN;
 out vec4 ltColor;
 flat out int ltId;
+#ifdef LT_GBUFFERS_WATER
+out float ltNativeClipZ;
+#endif
 // Unmapped block entities may carry runtime IDs outside the pack range.
 // Never saturate them to the last entry, which may be emissive.
 int ltBlockMaterial(int raw){
@@ -22,6 +26,21 @@ void main(){
     ltId=1;
 #if defined LT_GBUFFERS_TERRAIN || defined LT_GBUFFERS_TERRAIN_SOLID || defined LT_GBUFFERS_TERRAIN_CUTOUT || defined LT_GBUFFERS_WATER
     ltId=ltBlockMaterial(int(mc_Entity.x));
+#ifdef LT_GBUFFERS_WATER
+    // When the eye skims a water plane the normal near clip cuts out a
+    // horizontal band. Compress only the clipping interval of the water
+    // surface. Keep original clip Z for the actual fragment depth test.
+    ltNativeClipZ=gl_Position.z;
+    if(ltId==10 && abs(ltPos.y-ltEye().y)<2.0*near)
+        gl_Position.z=mix(gl_Position.w,gl_Position.z,0.00390625);
+#endif
+#ifdef LT_OVERWORLD
+    if(ltId==3){
+        vec3 shift=ltLeafWind(ltPos);
+        ltPos+=shift;
+        gl_Position+=gl_ProjectionMatrix*vec4(mat3(gbufferModelView)*shift,0.0);
+    }
+#endif
 #elif defined LT_GBUFFERS_BLOCK || defined LT_GBUFFERS_BLOCK_TRANSLUCENT
     ltId=ltBlockMaterial(blockEntityId);
 #elif defined LT_GBUFFERS_ENTITIES || defined LT_GBUFFERS_ENTITIES_GLOWING

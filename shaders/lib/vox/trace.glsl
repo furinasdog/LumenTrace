@@ -56,6 +56,11 @@ bool ltVoxPartial(uint word, uint kind, vec3 start, vec3 invDir,
     return true;
 }
 
+bool ltFlameCell(uint word) {
+    uint kind = (word >> 24u) & 31u;
+    return (word & (1u << 29u)) != 0u && (kind == 14u || kind == 15u);
+}
+
 uint ltVoxWalk(vec3 origin, vec3 ray, int budget, float reach,
                out vec3 face, out float hitT) {
     ivec3 dims = textureSize(ltVoxelSampler, 0);
@@ -83,6 +88,8 @@ uint ltVoxWalk(vec3 origin, vec3 ray, int budget, float reach,
         uint word = texelFetch(ltVoxelSampler, cell, 0).r;
         if (word == 0u) continue;
         uint kind = (word >> 24u) & 31u;
+        // Flames inject point light but never act as opaque cubes.
+        if (ltFlameCell(word)) continue;
         hitT = t;
         if (kind == 16u || kind == 17u) {
             if (!ltVoxPartial(word, kind, origin - vec3(cell), invDir, hitT, face)) continue;

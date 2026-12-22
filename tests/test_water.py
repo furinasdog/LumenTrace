@@ -1,0 +1,69 @@
+"""Optical and depth invariants at the water interface."""
+from math import exp
+from pathlib import Path
+import re
+import unittest
+
+
+def shader(path):
+    source = (Path(__file__).resolve().parents[1] / "shaders" / path).read_text("utf-8")
+    return re.sub(r"//[^\n]*|/\*.*?\*/|\s+", "", source, flags=re.S)
+
+
+class WaterTests(unittest.TestCase):
+    def test_submerged_reflection_traverses_both_segments_once(self):
+        water = shader("lib/water.glsl")
+        resolve = shader("passes/resolve_fsh.glsl")
+        self.assertIn("travel=length(hit-origin)", water)
+        self.assertIn("ltWaterTransmission(travel)", water)
+        self.assertIn("ltWaterTransmission(range)", water)
+        self.assertLess(resolve.index("ltWaterTransmission(path)"), resolve.index("#ifdefLT_TEMPORAL"))
+        self.assertLess(resolve.index("texelFetch(depthtex0"), resolve.index("ltWaterTransmission(path)"))
+        coeffs = re.search(r"exp\(-path\*vec3\(([^)]+)\)\)", shader("lib/water_light.glsl"))[1]
+        red, green, blue = map(float, coeffs.split(","))
+        self.assertGreater(red, green)
+        self.assertGreater(green, blue)
+        self.assertGreater(blue, 0)
+        for coefficient in (red, green, blue):
+            def transport(light, path):
+                return 0.08 + (light - 0.08) * exp(-coefficient * path)
+            for eye in (0.001, 0.2, 4.0):
+                mirror = transport(1.2, 21.0 - eye)
+                self.assertAlmostEqual(transport(mirror, eye), transport(1.2, 21.0))
+
+    def test_irradiance_path_uses_floor_depth_and_preserves_the_shore(self):
+        code = shader("lib/water.glsl")
+        self.assertIn("column=clamp(pos.y-floorPos.y,0.0,path)*access", code)
+        coeffs = re.search(r"column\*vec3\(([^)]+)\)", code)[1]
+        red, green, blue = map(float, coeffs.split(","))
+        self.assertLess(exp(-8 * red), exp(-8 * green))
+        self.assertLess(exp(-8 * green), exp(-8 * blue))
+        self.assertGreater(exp(-0.5 * red), 0.90)
+        self.assertLess(exp(-8 * blue), 0.65)
+
+    def test_thin_aquatic_plants_do_not_form_mirror_cubes(self):
+        groups = (Path(__file__).resolve().parents[1] / "shaders/block.properties").read_text("utf8")
+        plants = re.search(r"^block\.10002 = (.+)$", groups, re.M)[1].split()
+        self.assertTrue({"kelp", "kelp_plant", "tall_seagrass", "seagrass"} <= set(plants))
+        self.assertIn("if(id==2||", shader("lib/vox/write.glsl"))
+
+    def test_close_surface_survives_clip_without_occluding_the_bank(self):
+        geometry = shader("passes/geometry_vsh.glsl")
+        layer = shader("passes/layer_fsh.glsl")
+        shrink = float(re.search(r"mix\(gl_Position.w,gl_Position.z,([\d.]+)\)", geometry)[1])
+        self.assertLess(geometry.index("ltNativeClipZ=gl_Position.z"), geometry.index("mix(gl_Position.w"))
+        self.assertIn("ltNativeClipZ*gl_FragCoord.w", layer)
+        for w in (0.001, 0.019, 0.1, 12.0, 40.0):
+            native_z = 1.001 * w - 0.1
+            clip_z = w + shrink * (native_z - w)
+            self.assertTrue(-w < clip_z < w)
+            if w < 0.04:
+                self.assertLess(native_z, -w)
+            else:
+                bank_z = 1.001 * (0.8 * w) - 0.1
+                self.assertLess(bank_z / (0.8 * w), native_z / w)
+
+    def test_distant_water_does_not_replace_nearer_geometry(self):
+        code = shader("passes/resolve_fsh.glsl")
+        self.assertIn("distanceToLayer=ltDistance(view,waterDepth)", code)
+        self.assertIn("(d<=0.0||distanceToLayer<d)", code)

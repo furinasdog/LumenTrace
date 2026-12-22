@@ -1,14 +1,7 @@
 #ifndef LT_WATER_GLSL
 #define LT_WATER_GLSL
 
-// Smooth the slope vectors in texel space. Integer transforms allow the
-// camera to wrap at 1024 blocks without a seam, including the domain warp.
-vec2 ltWaveField(vec2 uv) {
-    vec2 x = uv * 256.0 - 0.5;
-    vec2 a = fract(x);
-    vec2 p = floor(x) + a * a * (3.0 - 2.0 * a) + 0.5;
-    return 2.0 * textureLod(noisetex, p * (1.0 / 256.0), 0.0).rg - 1.0;
-}
+#include "/lib/water_light.glsl"
 
 vec2 ltWaterSlope(vec2 p, float footprint, float rain, out vec2 capillary) {
     capillary = vec2(0.0);
@@ -71,6 +64,9 @@ float ltReflectionZ(vec2 uv) {
 vec3 ltReflectionSample(vec2 uv, float travel) {
     vec2 spread = vec2(clamp(0.30 + 0.009 * travel, 0.30, 0.93))
                 / vec2(viewWidth, viewHeight);
+    // A wider footprint underwater softens the transition to the coarser
+    // voxel field and the disocclusions along a submerged bank.
+    if (isEyeInWater == 1) spread *= 1.65 + smoothstep(2.0, 16.0, travel);
     vec2 a = spread * vec2(0.91, 0.41);
     vec2 b = spread * vec2(-0.41, 0.91);
     return 0.25 * (textureLod(colortex8, uv + a, 0.0).rgb
@@ -82,12 +78,14 @@ vec3 ltReflectionSample(vec2 uv, float travel) {
 
 // Project the ray once in homogeneous coordinates. Bracket the first
 // crossing in increasing view-space intervals and refine only a hit.
-vec4 ltScreenReflection(vec3 origin, vec3 direction, vec3 plane) {
+vec4 ltScreenReflection(vec3 origin, vec3 direction, vec3 plane, out float travel) {
+    travel = 0.0;
 #if LT_WATER_STEPS > 0
     vec4 start = gbufferProjection * vec4(origin, 1.0);
     vec4 delta = gbufferProjection * vec4(direction, 0.0);
     float scale = 0.22 + 0.045 * start.w;
-    float ratio = pow(1.0 + min(66.0 + 3.0 * start.w, 260.0) / scale,
+    float reach = min(66.0 + 3.0 * start.w, 260.0);
+    float ratio = pow(1.0 + reach / scale,
                       1.0 / float(LT_WATER_STEPS));
     float lo = 0.0;
     bool inFront = true;
@@ -122,7 +120,16 @@ vec4 ltScreenReflection(vec3 origin, vec3 direction, vec3 plane) {
             float trust = (1.0 - smoothstep(thickness, 2.0 * thickness, zError))
                         * smoothstep(-0.045, 0.075, dot(hit - origin, plane))
                         * ltWaterBorder(uv);
-            if (trust > 0.001) return vec4(ltReflectionSample(uv, hi), trust);
+            if (isEyeInWater == 1) {
+                vec2 edge = min(uv, 1.0 - uv);
+                trust *= smoothstep(0.0, 0.16, min(edge.x, edge.y));
+                trust *= 1.0 - smoothstep(0.26 * thickness, 1.3 * thickness, zError);
+            }
+            trust *= 1.0 - smoothstep(0.72 * reach, reach, hi);
+            if (trust > 0.001) {
+                travel = length(hit - origin);
+                return vec4(ltReflectionSample(uv, travel), trust);
+            }
             // A foreground silhouette is a gap in the depth field. Resume
             // after it without refining every sample inside that silhouette.
             hi = endStep;
@@ -135,7 +142,7 @@ vec4 ltScreenReflection(vec3 origin, vec3 direction, vec3 plane) {
 }
 
 // A smaller plane offset accounts for missing data behind submerged
-// geometry. The wave-induced displacement is retained in full.
+// geometry. Fade offsets before they can pull in off-screen colours.
 vec3 ltWaterBottom(vec2 uv, vec3 view, vec3 incident, vec3 plane, vec3 n,
                    out float path, out vec3 floorPos) {
     float depth = textureLod(depthtex1, uv, 0.0).r;
@@ -157,10 +164,11 @@ vec3 ltWaterBottom(vec2 uv, vec3 view, vec3 incident, vec3 plane, vec3 n,
     float scale = mix(1.0, cosine / max(-dot(ray, plane), 0.50), 0.74);
     path = min(96.0, gap * scale);
     if (path < 50.0 && path > 0.025) {
-        vec3 bent = incident + 0.24 * (flatRay - incident) + 1.04 * (ray - flatRay);
+        vec3 bent = incident + 0.24 * (flatRay - incident) + 0.72 * (ray - flatRay);
         vec4 h = gbufferProjection * vec4(view + bent * path, 1.0);
         vec2 offset = h.xy * (0.5 / max(h.w, 0.001)) + 0.5 - uv;
-        vec2 candidate = uv + offset * (ltWaterBorder(uv) / (1.0 + 9.5 * length(offset)));
+        offset /= 1.0 + 9.5 * length(offset);
+        vec2 candidate = uv + offset * ltWaterBorder(uv + offset);
         float d = textureLod(depthtex1, candidate, 0.0).r;
         vec3 point = ltWaterView(candidate, d);
         // Avoid dragging banks, the player's hand or sky into the floor.
@@ -172,6 +180,34 @@ vec3 ltWaterBottom(vec2 uv, vec3 view, vec3 incident, vec3 plane, vec3 n,
     }
     floorPos = (gbufferModelViewInverse * vec4(back, 1.0)).xyz;
     return textureLod(colortex8, uv, 0.0).rgb;
+}
+
+// Both legs of a reflected ray travel in water. Using the same extinction
+// and source function on both sides of the bounce keeps the result independent
+// of where the interface splits that path.
+vec3 ltWaterScatter(float day) {
+    float openSky = clamp(float(eyeBrightnessSmooth.y) / 240.0, 0.0, 1.0);
+    return vec3(0.008, 0.079, 0.108) * (0.055 + day * (0.16 + 0.84 * openSky));
+}
+
+// Inside Snell's window, reproject the outgoing air ray. The apparent
+// displacement shrinks for objects close to the surface and near the edge
+// of the capture, where continuing the ray would sample outside the frame.
+vec3 ltAirThroughWater(vec2 uv, vec3 view, vec3 incident, vec3 n, vec3 plane) {
+    vec3 air = refract(incident, n, 1.333);
+    float z = textureLod(depthtex1, uv, 0.0).r;
+    vec3 delta = ltWaterView(uv, z) - view;
+    float distanceInAir = z < 1.0 ? max(dot(delta, incident), 0.0) : 1024.0;
+    vec4 clip = gbufferProjection * vec4(view + distanceInAir * air, 1.0);
+    vec2 shift = clip.xy * (0.5 / max(clip.w, 0.001)) + 0.5 - uv;
+    // Compress the offset against the remaining space in its direction.
+    // A fade based on the *destination* folds the image near the border.
+    vec2 span = mix(uv, 1.0 - uv, greaterThan(shift, vec2(0.0)));
+    vec2 ratio = abs(shift) / max(span, vec2(0.0001));
+    vec2 sampleUV = uv + shift / (1.0 + 3.6 * length(shift) + max(ratio.x, ratio.y));
+    float d = textureLod(depthtex1, sampleUV, 0.0).r;
+    if (d < 1.0 && dot(ltWaterView(sampleUV, d) - view, plane) >= 0.0) sampleUV = uv;
+    return textureLod(colortex8, sampleUV, 0.0).rgb;
 }
 
 vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
@@ -190,33 +226,83 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     float access = clamp(skylight, 0.0, 1.0);
     float wet = rain * smoothstep(0.78, 0.98, access);
     vec2 slope = ltWaterSlope(pos.xz, footprint, wet, capillary);
-    slope *= plane.y * smoothstep(0.0, 0.15, incidence);
+    float waveGain = underwater ? mix(0.26, 0.65, smoothstep(0.38, 0.73, incidence)) : 0.91;
+    slope *= plane.y * smoothstep(0.0, 0.15, incidence) * waveGain;
     vec3 n = normalize(plane + vec3(slope.x, 0.0, slope.y));
-    vec3 reflection = reflect(rd, n);
+    // Short ripples broaden the reflected scene. Keep refraction on
+    // the lower-frequency normal so the floor stays legible.
+    vec3 mirrorN = n;
+    if (!underwater) {
+        float ripple = 0.022 * smoothstep(0.0, 0.20, incidence) * plane.y;
+        mirrorN = normalize(n + vec3(capillary.x, 0.0, capillary.y) * ripple);
+    }
+    vec3 reflection = reflect(rd, mirrorN);
     // Keep the reflected ray on the camera side even at grazing incidence.
     reflection = normalize(reflection + plane * max(0.0, 0.002 - dot(plane, reflection)));
-    float mu = clamp(-dot(rd, n), 0.0, 1.0);
+    float mu = clamp(-dot(rd, mirrorN), 0.0, 1.0);
     float loss = 1.0 - mu;
     float fresnel = 0.0204 + 0.9796 * loss * loss * loss * loss * loss;
-    if (underwater) {
+    if (!underwater) {
+        // Average the grazing lobe over subpixel wave facets.
+        fresnel += (1.0 - fresnel) * 0.12 * loss * loss;
+    } else {
+        // Water to air. The outgoing cosine vanishes at the critical angle.
         float cos2 = 1.0 - 1.777 * (1.0 - mu * mu);
         float q = 1.0 - sqrt(max(cos2, 0.0));
-        fresnel = 0.0204 + 0.9796 * q * q * q * q * q;
+        fresnel = mix(1.0, 0.0204 + 0.9796 * q * q * q * q * q, smoothstep(0.0, 0.024, cos2));
     }
     vec4 ssr = vec4(0.0);
+    float travel = 0.0;
     if (fresnel > 0.025) {
-        ssr = ltScreenReflection(view, toView * reflection, planeView);
+        ssr = ltScreenReflection(view, toView * reflection, planeView, travel);
         ssr.a *= smoothstep(0.025, 0.055, fresnel);
     }
     vec3 environment = vec3(0.0);
-    if (ssr.a < 0.999) {
-        environment = underwater ? vec3(0.01, 0.052, 0.084) * (0.025 + day * access)
-                    : ltSkyFast(reflection, sun, day, rain) * (0.012 + 0.988 * access * access);
+    if (underwater) {
+        environment = ltWaterScatter(day);
+        ssr.rgb = mix(environment, ssr.rgb, ltWaterTransmission(travel));
+    } else if (ssr.a < 0.999) {
+        environment = ltSkyFast(reflection, sun, day, rain) * (0.012 + 0.988 * access * access);
     }
+#if defined LT_REFLECT && !defined LT_COMPOSITE && LT_WATER_STEPS > 0
+    // Near water only. Recover missing shores beyond the frame from the
+    // surface cache. Bound traversal where screen information is reliable.
+    float support = (1.0 - smoothstep(10.0, 18.0, length(view - ltViewOffset())))
+                  * smoothstep(0.075, 0.21, fresnel);
+    if (ssr.a < 0.94 && support > 0.01) {
+        vec3 origin = ltVoxOrigin(pos, plane);
+        vec3 face;
+        float range;
+        uint word = ltVoxWalk(origin, reflection, 26, 14.0, face, range);
+        if (word != 0u) {
+            vec3 hit = origin + reflection * range;
+            float confidence = support * ltVoxCoverage(hit) * (1.0 - smoothstep(9.0, 14.0, range));
+            vec3 fallback = ltVoxLit(word, face, sun, day, rain, 0.72, 0.0);
+            vec3 local = ltSurfaceReturn(hit, face, fallback, 0.08 * range);
+            if (underwater) {
+                // Sky levels stored in the voxel field already darken with
+                // water depth. Estimate the broad light entering through the
+                // surface separately before attenuating the return path.
+                float depth = max(0.0, -range * reflection.y);
+                vec3 diffuse = ltVoxAlbedo(word) * vec3(0.49, 0.65, 0.72)
+                             * (access * day * (1.0 - 0.56 * rain) * (0.78 + 0.22 * face.y))
+                             * ltWaterTransmission(depth);
+                local = mix(local * ltWaterTransmission(depth), diffuse, 0.54 * access * day);
+                local = mix(environment, local, ltWaterTransmission(range));
+            }
+            // A grazing ray sees only a sliver of the cached face.
+            // Ease out the coarse reconstruction near its silhouette.
+            float facing = clamp(-dot(face, reflection), 0.0, 1.0);
+            environment = mix(environment, local, confidence * (0.36 + 0.42 * facing));
+        }
+    }
+#endif
     vec3 mirror = mix(environment, ssr.rgb, ssr.a);
     if (underwater) {
-        // The camera's underwater optical path is applied by the main fog pass.
-        return mix(textureLod(colortex8, uv, 0.0).rgb, mirror, fresnel);
+        // Only the eye-to-interface leg remains for the resolve pass.
+        if (fresnel >= 0.9999) return mirror;
+        vec3 air = ltAirThroughWater(uv, view, incident, toView * n, planeView);
+        return mix(air, mirror, fresnel);
     }
 
     float path;
@@ -224,15 +310,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     vec3 bottom = ltWaterBottom(uv, view, incident, planeView, toView * n, path, floorPos);
     float direct = day * sunVisible * (1.0 - rain) * (1.0 - rain) * max(0.0, plane.y);
     if (direct > 0.002 && path < 14.0 && footprint < 0.18) {
-        vec2 p = (floorPos.xz + mod(cameraPosition.xz, 1024.0)) * (1.0 / 1024.0);
-        float t = frameTimeCounter * (1.0 / 3600.0);
-        // Distorted zero contours concentrate light into irregular filaments.
-        vec2 warp = ltWaveField(mat2(3.0, -1.0, 2.0, 2.0) * p
-                              + t * vec2(-10.0, 2.0));
-        vec2 field = ltWaveField(mat2(7.0, 5.0, -4.0, 8.0) * p
-                               - t * vec2(7.0, 10.0) + 0.004 * warp);
-        float focal = min(abs(field.x), abs(field.y));
-        float caustic = 1.0 - smoothstep(0.01, 0.14, focal);
+        float caustic = ltFocus(floorPos.xz);
         float strength = direct * smoothstep(0.04, 0.70, path)
                        * (1.0 - smoothstep(3.5, 14.0, path))
                        * (1.0 - smoothstep(0.024, 0.18, footprint));
@@ -242,9 +320,14 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     // Beer-Lambert extinction, biased gently by the local biome colour.
     // The bottom retains its own lighting. Inscatter is bounded in deep water.
     vec3 biome = clamp(tint, vec3(0.0), vec3(1.0));
-    vec3 transmittance = exp(-path * vec3(0.145, 0.058, 0.031)
-                           * (1.13 - 0.25 * biome));
-    vec3 waterLight = vec3(0.009, 0.052, 0.095) * (0.68 + 0.54 * biome)
+    float column = clamp(pos.y - floorPos.y, 0.0, path) * access;
+    // The ascending ray travels the refracted length, while incident
+    // daylight also crosses the vertical water column. Shallow shelves
+    // retain their colour even when the bed behind them is much deeper.
+    vec3 optical = path * vec3(0.145, 0.058, 0.031) * (1.13 - 0.25 * biome)
+                 + column * vec3(0.156, 0.085, 0.071);
+    vec3 transmittance = exp(-optical);
+    vec3 waterLight = vec3(0.007, 0.043, 0.080) * (0.68 + 0.54 * biome)
                     * (0.018 + access * day * (0.88 - 0.41 * rain) + 0.13 * direct);
     vec3 radiance = mix(waterLight, bottom, transmittance);
     radiance = mix(radiance, mirror, fresnel);

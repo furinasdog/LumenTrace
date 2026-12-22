@@ -23,12 +23,23 @@ float ltVisible(vec3 pos,vec3 n,float access) {
     if(useMap<=0.0)return distant;
     vec3 s=ltWarp(q)*0.5+0.5;
     s.z-=0.000043+0.000033*(1.0-lightDot);
-    vec2 h=vec2(1.17,0.50)/float(shadowMapResolution);
+    // Avoid a hard four-sample pattern on oblique leaf shadows. Keep
+    // the outer taps separated, then integrate the centre at boundaries.
+    vec2 h=vec2(1.36,0.58)/float(shadowMapResolution);
     float a=texture(shadowtex0,s+vec3(h.xy,0.0));
     a+=texture(shadowtex0,s-vec3(h.xy,0.0));
     a+=texture(shadowtex0,s+vec3(-h.y,h.x,0.0));
     a+=texture(shadowtex0,s+vec3(h.y,-h.x,0.0));
-    return mix(distant,a*0.25,useMap);
+    a*=0.25;
+    if(a>0.0 && a<1.0){
+        vec2 k=vec2(h.x-h.y,h.x+h.y)*0.35;
+        float inner=texture(shadowtex0,s+vec3(k,0.0));
+        inner+=texture(shadowtex0,s-vec3(k,0.0));
+        inner+=texture(shadowtex0,s+vec3(-k.y,k.x,0.0));
+        inner+=texture(shadowtex0,s+vec3(k.y,-k.x,0.0));
+        a=mix(a,0.25*inner,0.48);
+    }
+    return mix(distant,a,useMap);
 #endif
 }
 #endif

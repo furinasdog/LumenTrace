@@ -13,7 +13,7 @@ void main(){
     ivec3 cell=c+ltFieldOffset;
     uint word=texelFetch(ltVoxelSampler,cell,0).r;
     imageStore(ltFieldImage,ltFieldAddress(c,6,0),uvec4(word));
-    if(word==0u){
+    if(word==0u || ltFlameCell(word)){
         for(int f=0;f<6;f++)imageStore(ltFieldImage,ltFieldAddress(c,f,0),uvec4(0));
         return;
     }

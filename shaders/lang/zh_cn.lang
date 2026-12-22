@@ -27,3 +27,7 @@ option.LT_POINT_LIGHTS=局部点光源
 option.LT_POINT_LIGHTS.comment=调节三格内的灯笼、火把等方块光源，体素遮挡会影响光照。与漫反射射线数独立。
 option.LT_LAMP_HALO=光源光晕
 option.LT_LAMP_HALO.comment=仅调节可见发光体的镜头光晕，不改变窗外和墙面的实际受光。
+option.LT_LEAF_WIND=树叶摇摆
+option.LT_LEAF_WIND.comment=同步调节近处树叶与投影的风动幅度。设为 0 可关闭。
+option.LT_GROUND_FILTER=地表纹理过滤
+option.LT_GROUND_FILTER.comment=平滑朝上地表的细碎纹理。设为 0 保留原始纹理采样。

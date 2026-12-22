@@ -1,6 +1,9 @@
 #include "/lib/common.glsl"
 #include "/lib/shadow.glsl"
 #include "/lib/sky.glsl"
+#ifdef LT_OVERWORLD
+#include "/lib/water_light.glsl"
+#endif
 #include "/lib/vox/trace.glsl"
 uniform sampler2D colortex1,colortex2,colortex3,colortex7,colortex10;
 uniform int heldBlockLightValue,heldBlockLightValue2;
@@ -91,6 +94,16 @@ void main(){
     bool plant=id==2||id==3;
     float ao=m.y;
     vec3 a=pow(max(base.rgb,vec3(0.0)),vec3(2.16));
+    // Animated flame quads encode the radiance of the flame itself.
+    // Keep their transparent edges independent of the sun and face normal.
+    if(id==14){
+        float peak=max(a.r,max(a.g,a.b));
+        vec3 tint=a.b>a.r ? vec3(0.65,1.01,1.44) : vec3(1.58,0.88,0.48);
+        vec3 flame=a*tint*(0.72+0.52*peak);
+        float core=smoothstep(0.08,0.95,dot(a,ltLuma));
+        color=vec4(flame,0.54*core);
+        return;
+    }
     vec3 l=sun.y>0.0?sun:-sun;
     float nl=max(dot(l,n),0.0);
     if(plant)nl=mix(nl,0.44+0.42*abs(dot(l,n)),id==2?0.84:0.58);
@@ -124,6 +137,10 @@ void main(){
     }
     float direct=visibility*nl*(1.0-rain)*(1.0-0.87*rain);
     vec3 key=mix(vec3(0.042,0.063,0.114),mix(vec3(2.12,1.08,0.52),vec3(1.97,1.82,1.60),smoothstep(0.12,0.65,sun.y)),day);
+#ifdef LT_OVERWORLD
+    // Longer slant paths attenuate low sunlight before it reaches a face.
+    key*=1.0-0.27*day*(1.0-smoothstep(0.08,0.54,sun.y));
+#endif
     float dome=env*(0.49+0.38*up+0.14*n.y);
     vec3 ambient=mix(vec3(0.019,0.030,0.057),vec3(0.305,0.383,0.506),day)*dome;
     // Cloud cover dims the source but widens the sky hemisphere.
@@ -166,9 +183,22 @@ void main(){
 #ifdef LT_OVERWORLD
     // A lightmap describes potential exposure, not direction. Under a roof
     // the remaining cool hemisphere and a lamp must not replace the sun.
+    // Short-path sky scatter survives where the direct beam is blocked.
+    // A partial sky signal rolls into an open hemisphere. Lamp-lit rooms
+    // already have local energy, and a sealed cave gets no daylight.
+    float skyPath=smoothstep(0.015,0.54,sky);
+    float fill=day*skyPath*(1.0-0.75*rain)*(1.0-0.88*smoothstep(0.24,0.84,block));
+    float occluded=1.0-smoothstep(0.63,1.0,sky);
+    float softLight=fill*(1.0-0.85*direct);
+    ambient+=vec3(0.144,0.161,0.187)*softLight*occluded*(0.88+0.26*n.y);
     float openShade=day*(1.0-rain)*smoothstep(0.72,0.99,sky)
                     *(1.0-visibility*smoothstep(0.0,0.25,nl))*float(receiver);
     ambient*=mix(vec3(1),vec3(0.33,0.335,0.435)*(0.74+0.85*up),openShade);
+    // Open sky also illuminates the back of a wall. Retain local
+    // contrast in a crevice without applying its horizon penalty twice.
+    float relief=softLight*float(receiver);
+    ambient+=vec3(0.092,0.105,0.122)*(relief*openShade*(1.0-up));
+    contact=mix(contact,sqrt(contact),0.84*relief);
     // Vertical surfaces in open shade can see the sky and the ground
     // even when the sun is occluded. Keep interiors and horizontal contact
     // shadows separate from this diffuse hemisphere.
@@ -183,9 +213,27 @@ void main(){
     ambient+=vec3(0.115,0.120,0.123)*bounce*(1.0-0.86*direct);
     // Sky-lit horizontal receivers lose a larger fraction of the dome
     // near an occluder when there is no direct illumination to fill the gap.
-    contact*=exp2(-7.5*LT_CONTACT*openShade*up*gathered.a);
+    contact*=exp2(-3.8*LT_CONTACT*openShade*up*gathered.a);
     local*=1.0-0.88*openShade;
     indirect*=1.0-0.44*openShade;
+#endif
+#ifdef LT_OVERWORLD
+    // The return path is integrated later. Estimate the incoming water
+    // column from the available sky light and relative height, avoiding a
+    // fixed sea level. Never tint local emitters or the first-person hand.
+    if(isEyeInWater==1 && id!=21){
+        float upper=max(0.0,15.0*(1.0-float(eyeBrightnessSmooth.y)/240.0)-(p.y-ltEye().y));
+        float column=min(upper,15.0*(1.0-sky)+max(0.0,ltEye().y-p.y));
+        vec3 through=ltWaterTransmission(column);
+        ambient*=mix(vec3(1.0),through,0.64);
+        key*=through;
+        if(direct>0.01 && column>0.02 && column<14.0 && range<42.0){
+            float strength=smoothstep(0.02,1.0,column)*(1.0-smoothstep(5.0,14.0,column))
+                          *(1.0-smoothstep(19.0,42.0,range));
+            vec2 focus=p.xz+vec2(0.61,0.35)*(1.0-abs(n.y))*(cameraPosition.y+p.y);
+            key*=1.0+strength*(0.52*ltFocus(focus)-0.17);
+        }
+    }
 #endif
     vec3 diffuse=(ambient+local)*contact+indirect*mix(0.52,1.0,contact);
     vec3 irradiance=diffuse*ao+key*direct*mix(0.64,1.0,ao);
@@ -193,9 +241,18 @@ void main(){
     // belongs to the camera, while the lamp field belongs to the surface.
     float shade=day*(1.0-smoothstep(0.67,0.98,sky))*smoothstep(0.07,0.40,sky);
     float sheltered=shade*float(receiver);
+#ifdef LT_OVERWORLD
+    sheltered*=1.0-0.85*fill;
+#endif
     irradiance*=1.0-sheltered*(0.38+0.15*rain)*(1.0-0.55*direct);
     vec3 rgb=a*irradiance;
 #ifdef LT_OVERWORLD
+    // Give dark reflectors a gentler toe in sky light. Compress the
+    // direct-light shoulder with a shared gain so hue stays constant.
+    float level=dot(rgb,ltLuma);
+    float toe=softLight/(1.0+46.0*level);
+    float high=max(0.0,max(rgb.r,max(rgb.g,rgb.b))-0.48);
+    rgb*=(1.0+1.02*toe)/(1.0+0.32*day*direct*high);
     // Low optical thickness at long distances separates shaded slopes
     // from caves. Keep nearby grass and closed rooms on their own curve.
     float distant=smoothstep(32.0,180.0,range);
@@ -204,7 +261,7 @@ void main(){
     float emitter=0.0;
     if((id>=11&&id<=15) || id==19 || id==22){
         float hot=smoothstep(0.13,0.70,max(a.r,max(a.g,a.b)));
-        vec3 glow=id==11 ? vec3(1.52,0.46,0.13) : (id==13||id==14?vec3(3.6,2.7,1.2):vec3(2.45));
+        vec3 glow=id==11 ? vec3(1.52,0.46,0.13) : (id==13?vec3(3.6,2.7,1.2):vec3(2.45));
         // Broad emitters need a shoulder before the exposure operator or
         // cool texels in a bright panel all converge on the same white.
         if(id==12)glow*=0.59;

@@ -15,9 +15,19 @@ void main(){
 #ifdef LT_GBUFFERS_BASIC
     vec4 texel=ltColor;
 #else
-#if defined LT_GBUFFERS_TERRAIN || defined LT_GBUFFERS_TERRAIN_CUTOUT
-    // Increase the mip footprint only on fine leaf cutouts.
-    vec4 texel=texture(gtexture,ltTex,ltId==3 ? 0.48:0.0)*ltColor;
+#if defined LT_GBUFFERS_TERRAIN || defined LT_GBUFFERS_TERRAIN_CUTOUT || defined LT_GBUFFERS_TERRAIN_SOLID
+    // The sprite atlas has independent mips. Blend towards a wider
+    // footprint in texture space without crossing depth edges or altering
+    // cutout coverage. Keep vertical faces, foliage and hardware crisp.
+    float ground=(ltId==1||ltId==4||ltId==5) ? smoothstep(0.55,0.95,ltN.y)*LT_GROUND_FILTER:0.0;
+    vec4 texel=texture(gtexture,ltTex,ltId==3 ? 0.48:0.36*ground);
+    float lod=textureQueryLod(gtexture,ltTex).x;
+    if(ground>0.0){
+        vec4 coarse=textureLod(gtexture,ltTex,max(1.0,lod+0.78));
+        float weight=0.43*ground*smoothstep(0.85,1.0,coarse.a);
+        texel.rgb=mix(texel.rgb,coarse.rgb,weight);
+    }
+    texel*=ltColor;
 #else
     vec4 texel=texture(gtexture,ltTex)*ltColor;
 #endif

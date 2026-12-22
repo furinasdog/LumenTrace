@@ -1,4 +1,5 @@
 #include "/lib/common.glsl"
+#include "/lib/wind.glsl"
 uniform mat4 shadowModelViewInverse;
 uniform sampler2D gtexture;
 #ifndef LT_BLOCK_SHADOWS
@@ -24,6 +25,10 @@ void main(){
     ltTex=(gl_TextureMatrix[0]*gl_MultiTexCoord0).xy;
     if (ltId>=1 && ltId<=19 || mc_Entity.x==0.0 || mc_Entity.x==-1.0)
         ltVoxelWrite(pos, at_midBlock, max(1,ltId), gl_Color.rgb, mc_midTexCoord.xy, lm, gtexture);
+#ifdef LT_OVERWORLD
+    // Keep voxel occupancy fixed and animate only the shadow silhouette.
+    if(ltId==3)lightSpace.xyz+=mat3(shadowModelView)*ltLeafWind(pos);
+#endif
 #ifdef LT_END
     gl_Position=vec4(ltEndShadow(pos),1.0);
 #else

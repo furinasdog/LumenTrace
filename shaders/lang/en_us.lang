@@ -27,3 +27,7 @@ option.LT_POINT_LIGHTS=Local point lights
 option.LT_POINT_LIGHTS.comment=Shadowed block lights within three blocks. Independent of diffuse ray count.
 option.LT_LAMP_HALO=Emitter halo
 option.LT_LAMP_HALO.comment=Lens scattering around visible emitters. Does not adjust scene lighting.
+option.LT_LEAF_WIND=Leaf motion
+option.LT_LEAF_WIND.comment=Adjust the wind on nearby leaves and their shadows. Set to zero to disable.
+option.LT_GROUND_FILTER=Ground texture filtering
+option.LT_GROUND_FILTER.comment=Controls fine texture contrast on upward-facing terrain. Zero keeps original sampling.
