@@ -40,3 +40,21 @@ class SeamTests(unittest.TestCase):
         self.assertIn(5, casters)
         self.assertTrue(casters.isdisjoint((0, 2, 3, 9, 10, 11, 12, 14, 15, 19)))
         self.assertIn("if(!solid)return 1.0;", src)
+
+    def test_single_contact_allows_ties_but_no_later_cell(self):
+        from itertools import product
+
+        src = (LIB / "shadow.glsl").read_text("utf8")
+        reach = float(re.search(r"ltContactReach\s*=\s*([\d.]+)", src)[1])
+        self.assertIn("mix(nextT,vec3(ltContactReach),lanes)", src)
+        self.assertIn("lessThanEqual(nextT,vec3(t))", src)
+        self.assertIn("texelFetch(ltVoxelSampler,cell,0)", src)
+        # Exhaust the ordering cases, including exact corners and a
+        # second crossing at the excluded far endpoint.
+        for times in product((0, 0.11, 0.21, reach, 1), repeat=3):
+            first = min(times)
+            if first >= reach:
+                continue
+            later = [reach if t <= first else t for t in times]
+            crossings = {t for t in times if t < reach}
+            self.assertEqual(min(later) < reach, len(crossings) > 1)

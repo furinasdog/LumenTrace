@@ -99,7 +99,13 @@ void main(){
         exposure*=exp2(surround*mix(room,exterior,viewOpen));
     }
 #endif
-    vec3 mapped=ltTone(rgb*exposure*vec3(1.035,1.0,0.969));
+    // Keep the coloured shoulder of a bright surface instead of
+    // pushing all three channels independently towards white.
+    vec3 exposed=rgb*exposure*vec3(1.032,1.0,0.983);
+    vec3 mapped=ltTone(exposed);
+    float peak=max(exposed.r,max(exposed.g,exposed.b));
+    float gain=max(mapped.r,max(mapped.g,mapped.b))/max(peak,0.0001);
+    mapped=mix(mapped,exposed*gain,0.15*smoothstep(0.26,1.15,peak));
     mapped=mix(vec3(dot(mapped,ltLuma)),mapped,0.97-0.115*ltRain());
     mapped*=1.0-0.83*ltSat(blindness+darknessFactor);
     float dither=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00583))))-0.5;

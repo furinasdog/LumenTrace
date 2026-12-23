@@ -56,15 +56,21 @@ uniform sampler2D colortex3;
 // Compare homogeneous clip w. Distant terrain may have no native depth;
 // the Voxy opaque pass records its own view depth in the material buffer.
 // Never interpolate these samples across the silhouette of a nearby bank.
-float ltReflectionZ(vec2 uv) {
-    ivec2 pixel = ivec2(uv * vec2(viewWidth, viewHeight));
-    float d = texelFetch(depthtex1, pixel, 0).r;
+float ltReflectionZ(vec2 uv, float d) {
     if (d < 1.0) {
         vec4 h = gbufferProjectionInverse * vec4(vec3(uv, d) * 2.0 - 1.0, 1.0);
         return 1.0 / max(h.w, 1e-7);
     }
-    vec4 farData = texelFetch(colortex3, pixel, 0);
+    vec4 farData = texelFetch(colortex3, ivec2(uv * vec2(viewWidth, viewHeight)), 0);
     return farData.w < 0.0 ? farData.x : 1e8;
+}
+
+float ltNativeZ(vec2 uv) {
+    return texelFetch(depthtex1, ivec2(uv * vec2(viewWidth, viewHeight)), 0).r;
+}
+
+float ltReflectionZ(vec2 uv) {
+    return ltReflectionZ(uv, ltNativeZ(uv));
 }
 
 // A finite reflection footprint suppresses isolated bright or dark texels.
@@ -87,7 +93,8 @@ vec3 ltReflectionSample(vec2 uv, float travel) {
 // In projected coordinates the water hit and reflected vanishing point
 // delimit a line. A measured opaque depth fixes its position on that line,
 // even for Voxy shores beyond the finite trace budget.
-vec4 ltShoreReturn(vec3 view, vec3 direction, vec3 plane) {
+// Return UV, travel and confidence. Defer colour until the winning hit.
+vec4 ltShoreReturn(vec3 view, vec3 direction, vec3 plane, float seed) {
     vec4 start = gbufferProjection * vec4(view, 1.0);
     vec4 delta = gbufferProjection * vec4(direction, 0.0);
     if (delta.w <= 0.05 || start.w < 0.05) return vec4(0.0);
@@ -96,7 +103,7 @@ vec4 ltShoreReturn(vec3 view, vec3 direction, vec3 plane) {
     vec2 resolution = vec2(viewWidth, viewHeight);
     // Start near the horizon, then converge on the reflected surface.
     // Reject sky, objects in front of the water, and submerged terrain.
-    vec2 uv = origin + 0.5 * span;
+    vec2 uv = origin + seed * span;
     vec4 best = vec4(0.0);
     for (int i = 0; i < 3; ++i) {
         if (any(greaterThanEqual(abs(uv - 0.5), vec2(0.5)))) break;
@@ -108,14 +115,16 @@ vec4 ltShoreReturn(vec3 view, vec3 direction, vec3 plane) {
         if (confidence > best.a) {
             ivec2 pixel = ivec2(uv * resolution);
             vec2 center = (vec2(pixel) + 0.5) / resolution;
-            vec3 ray = ltWaterView(center, 0.5) - ltViewOffset();
-            float w = (gbufferProjection * vec4(ray, 0.0)).w;
-            vec3 hit = ltViewOffset() + ray * (depth / max(w, 1e-6));
+            // The eye maps to clip w=0, so this homogeneous direction
+            // already has clip w=1. No second projection or division.
+            vec4 h = gbufferProjectionInverse * vec4(2.0 * center - 1.0, 0.0, 1.0);
+            vec3 eye = ltViewOffset();
+            vec3 hit = eye + (h.xyz - eye * h.w) * depth;
             float pixelSize = 2.0 * depth / (viewHeight * gbufferProjection[1][1]);
             confidence *= smoothstep(-0.65, 0.20, dot(hit - view, plane) / pixelSize);
             if (confidence > best.a)
-                best = vec4(texelFetch(colortex8, pixel, 0).rgb, confidence);
-            if (best.a >= 0.99) break;
+                best = vec4(uv, length(hit - view), confidence);
+            if (best.a >= 0.999) break;
         }
         uv = projected;
     }
@@ -136,15 +145,29 @@ vec4 ltScreenReflection(vec3 origin, vec3 direction, vec3 plane, out float trave
                       1.0 / float(LT_WATER_STEPS));
     float lo = 0.0;
     bool inFront = true;
-    for (int i = 0; i < LT_WATER_STEPS; ++i) {
-        float hi = (lo + scale) * ratio - scale;
-        vec4 probe = start + hi * delta;
-        if (probe.w <= 0.05 || any(greaterThanEqual(abs(probe.xy), vec2(probe.w)))) break;
-        vec2 uv = probe.xy * (0.5 / probe.w) + 0.5;
-        float depth = ltReflectionZ(uv);
-        bool behind = depth < probe.w;
-        if (behind && inFront) {
-            float endStep = hi;
+    // Issue two independent depth reads together. Adjacent intervals
+    // cannot both cross from front to back. Keep the exact original
+    // progression, including a second crossing after a rejected edge.
+    for (int i = 0; i < LT_WATER_STEPS; i += 2) {
+        float t1 = (lo + scale) * ratio - scale;
+        float t2 = (t1 + scale) * ratio - scale;
+        vec4 a = start + t1 * delta;
+        vec4 b = start + t2 * delta;
+        if (a.w <= 0.05 || any(greaterThanEqual(abs(a.xy), vec2(a.w)))) break;
+        bool valid = i + 1 < LT_WATER_STEPS && b.w > 0.05 && all(lessThan(abs(b.xy), vec2(b.w)));
+        vec2 uv1 = a.xy * (0.5 / a.w) + 0.5;
+        vec2 uv2 = valid ? b.xy * (0.5 / b.w) + 0.5 : uv1;
+        float raw1 = ltNativeZ(uv1);
+        float raw2 = ltNativeZ(uv2);
+        float z1 = ltReflectionZ(uv1, raw1);
+        float z2 = ltReflectionZ(uv2, raw2);
+        bool first = inFront && z1 < a.w;
+        bool second = valid && z1 >= a.w && z2 < b.w;
+        if (first || second) {
+            if (second) lo = t1;
+            float hi = first ? t1 : t2;
+            float depth = first ? z1 : z2;
+            vec2 uv = first ? uv1 : uv2;
             for (int j = 0; j < 4; ++j) {
                 float mid = 0.5 * (lo + hi);
                 vec4 c = start + mid * delta;
@@ -182,12 +205,10 @@ vec4 ltScreenReflection(vec3 origin, vec3 direction, vec3 plane, out float trave
                 travel = length(hit - origin);
                 return vec4(ltReflectionSample(uv, travel), trust);
             }
-            // A foreground silhouette is a gap in the depth field. Resume
-            // after it without refining every sample inside that silhouette.
-            hi = endStep;
         }
-        inFront = !behind;
-        lo = hi;
+        if (!valid) break;
+        inFront = z2 >= b.w;
+        lo = t2;
     }
 #endif
     return vec4(0.0);
@@ -213,7 +234,9 @@ vec3 ltWaterBottom(vec2 uv, vec3 view, vec3 incident, vec3 plane, vec3 n,
     vec3 flatRay = refract(incident, plane, 0.75019);
     vec3 ray = refract(incident, n, 0.75019);
     float cosine = max(0.0, -dot(incident, plane));
-    float scale = mix(1.0, cosine / max(-dot(ray, plane), 0.50), 0.74);
+    // At low elevation the screen bed often belongs to a closer
+    // surface. Retain part of the measured chord for absorption.
+    float scale = mix(1.0, cosine / max(-dot(ray, plane), 0.50), 0.43 + 0.31 * cosine);
     path = min(96.0, gap * scale);
     if (path < 50.0 && path > 0.025) {
         vec3 bent = incident + 0.19 * (flatRay - incident) + 0.88 * (ray - flatRay);
@@ -293,7 +316,7 @@ vec3 ltWaterColumn(vec3 bed, float path, float column, float access, float day,
                    float rain, float direct, float solarY, vec3 biome) {
     float sunPath = inversesqrt(0.438 + 0.562 * solarY * solarY);
     float deep = smoothstep(0.9, 6.8, max(column, 0.69 * path));
-    vec3 extinction = mix(vec3(0.183,0.076,0.086),vec3(0.322,0.213,0.174),deep);
+    vec3 extinction = mix(vec3(0.197,0.097,0.105),vec3(0.329,0.230,0.179),deep);
     vec3 optical = path * extinction * (1.13 - 0.25 * biome)
                  + column * vec3(0.192,0.093,0.128) * mix(1.0,sunPath,direct);
     vec3 transmitted = exp(-optical);
@@ -389,7 +412,17 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
             ripples += fine * (0.018 * (1.0 - smoothstep(0.008, 0.079, windWidth)));
         }
         ripples *= plane.y * smoothstep(0.0, 0.063, incidence);
-        mirrorN = normalize(n + vec3(ripples.x, 0.0, ripples.y));
+        // A projected pixel covers many capillary facets near the
+        // horizon. Filter their slopes before reflecting the ray, keeping
+        // the full short-wave spectrum for the solar glitter below.
+        float resolved = 1.0 - smoothstep(0.035, 0.40, footprint);
+        vec2 tilt = slope + ripples * (0.11 + 0.30 * resolved);
+        // Visible facets cannot reflect into the body of the water.
+        // Compress excessive slopes smoothly instead of clipping a fan
+        // of rays onto one horizontal line.
+        float width = incidence * mix(0.235, 0.34, smoothstep(0.14, 0.48, incidence));
+        tilt *= inversesqrt(1.0 + dot(tilt, tilt) / max(1e-12, width * width));
+        mirrorN = normalize(plane + vec3(tilt.x, 0.0, tilt.y));
     }
     vec3 reflection = reflect(rd, mirrorN);
     // Keep the reflected ray on the camera side even at grazing incidence.
@@ -400,7 +433,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     float fresnel = 0.0204 + 0.9796 * loss * loss * loss * loss * loss;
     if (!underwater) {
         // Average the grazing lobe over subpixel wave facets.
-        fresnel += (1.0 - fresnel) * 0.12 * loss * loss;
+        fresnel += (1.0 - fresnel) * 0.24 * loss * loss;
         // Compress the peak of the reflection lobe as the eye meets
         // the surface. Weak sky returns and overhead highlights pass
         // through with unit slope, preserving the shape of each ripple.
@@ -414,10 +447,33 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     }
     vec4 ssr = vec4(0.0);
     float travel = 0.0;
+#if LT_WATER_STEPS > 0
     if (fresnel > 0.014) {
         ssr = ltScreenReflection(view, toView * reflection, planeView, travel);
         ssr.a *= smoothstep(0.014, 0.037, fresnel);
     }
+    // Resolve the nearest crossing first. Only gaps in the reflected
+    // bank require a second projection. Blend by the uncovered fraction.
+    if (!underwater && plane.y > 0.85 && incidence < 0.38 && ssr.a < 0.999) {
+        // At steeper angles only a distant return is missing. Start
+        // closer to the vanishing point so an intervening lake bed does
+        // not swallow the reflected upper part of a distant silhouette.
+        float seed = 0.5 + 0.41 * smoothstep(0.065, 0.22, incidence);
+        vec4 shore = ltShoreReturn(view, toView * reflection, planeView, seed);
+        float span = 1.0 - smoothstep(0.018, 0.10, incidence);
+        if (span > shore.a && shore.a < 0.65) {
+            vec4 flatHit = ltShoreReturn(view, reflect(incident, planeView), planeView, 0.5);
+            flatHit.a *= span;
+            if (flatHit.a > shore.a) shore = flatHit;
+        }
+        float added = (1.0 - ssr.a) * shore.a * (1.0 - smoothstep(0.215, 0.38, incidence));
+        if (added > 0.0) {
+            vec3 bank = ltReflectionSample(shore.xy, shore.z);
+            ssr.a += added;
+            ssr.rgb = mix(ssr.rgb, bank, added / ssr.a);
+        }
+    }
+#endif
     vec3 environment = vec3(0.0);
     if (underwater) {
         environment = ltWaterScatter(day);
@@ -429,9 +485,13 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         // footprint. Direct sunlight has its own, much narrower lobe.
         float skyY = dot(environment, ltLuma);
         float broadening = day * (1.0 - 0.75 * rain);
-        environment = mix(environment, vec3(skyY), 0.17 * broadening);
+        // Unresolved facets return diffuse skylight with a blue bias.
+        // Do not turn a missed bank into a strip of white horizon.
+        float horizon = 1.0 - smoothstep(0.0, 0.34, reflection.y);
+        environment = mix(environment, skyY * vec3(0.48, 0.69, 0.98),
+                          0.48 * horizon * broadening);
         float elevation = smoothstep(0.02, 0.63, reflection.y);
-        environment *= mix(0.78 - 0.19 * proximity, 0.94, elevation) /
+        environment *= mix(0.77 - 0.15 * proximity, 0.93, elevation) /
                        (1.0 + broadening * (0.07 + 0.68 * elevation * skyY));
         // Forward scattering around the sun survives partial cloud
         // coverage. Evaluate in direction space, independently of glints.
@@ -443,7 +503,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
 #if defined LT_REFLECT && !defined LT_COMPOSITE && LT_WATER_STEPS > 0
     // Near water only. Recover missing shores beyond the frame from the
     // surface cache. Bound traversal where screen information is reliable.
-    float support = (1.0 - smoothstep(10.0, 18.0, length(view - ltViewOffset())))
+    float support = (1.0 - smoothstep(10.0, 18.0, surfaceRange))
                   * smoothstep(0.075, 0.21, fresnel);
     if (ssr.a < 0.94 && support > 0.01) {
         vec3 origin = ltVoxOrigin(pos, plane);
@@ -473,23 +533,8 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         }
     }
 #endif
-#if LT_WATER_STEPS > 0
-    if (!underwater && plane.y > 0.85 && incidence < 0.18 && ssr.a < 0.99) {
-        vec4 shore = ltShoreReturn(view, toView * reflection, planeView);
-        // Average unresolved ripples against the undistorted plane
-        // when a small normal change sends the ray past a silhouette.
-        if (shore.a < 0.5 && incidence < 0.085) {
-            vec4 flatHit = ltShoreReturn(view, reflect(incident, planeView), planeView);
-            float span = 1.0 - smoothstep(0.018, 0.085, incidence);
-            if (flatHit.a * span > shore.a)
-                shore = vec4(flatHit.rgb, flatHit.a * span);
-        }
-        shore.a *= 1.0 - smoothstep(0.055, 0.18, incidence);
-        environment = mix(environment, shore.rgb, shore.a);
-    }
-#endif
-    vec3 mirror = mix(environment, ssr.rgb, ssr.a);
     if (underwater) {
+        vec3 mirror = mix(environment, ssr.rgb, ssr.a);
         // Conserve the reflected energy in a broad scattered lobe near
         // grazing angles. Never refract a ray beyond the critical angle.
         float broad = 0.15 + 0.62 * skim + 0.21 * (1.0 - smoothstep(0.0, 0.24, incidence));
@@ -518,7 +563,10 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
 
     float column = clamp(pos.y - floorPos.y, 0.0, path) * access;
     vec3 radiance = ltWaterColumn(bottom,path,column,access,day,rain,direct,sun.y,biome);
-    radiance = mix(radiance,mirror,fresnel);
+    // Keep the measured reflection separate. It already carries the
+    // bank's atmospheric path as seen by the main camera.
+    float measured = fresnel * ssr.a;
+    radiance = radiance * (1.0 - fresnel) + environment * (fresnel - measured);
 
     // A separate capillary distribution breaks up the solar trail without
     // injecting extra high frequencies into the sampled bottom or horizon.
@@ -536,8 +584,18 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         vec3 glint = mix(vec3(1.0,0.70,0.39),vec3(1.0,0.92,0.76),smoothstep(0.0,0.55,sun.y));
         radiance += glint * direct * gain;
     }
-    float rainAir = 0.83*rain*day*(1.0-exp(-0.0044*max(length(pos-ltEye())-5.0,0.0)));
-    radiance = mix(radiance, vec3(0.31,0.35,0.42), rainAir);
+    float unresolved = 1.0 - measured;
+#ifdef LT_OVERWORLD
+    // Apply the air column only to the unmeasured fraction, in
+    // premultiplied form. Do not attenuate a distant lamp a second time.
+    float night = ltNightExtinction(surfaceRange, rd.y, day, rain);
+    radiance = mix(radiance, ltNightAir * unresolved, night * access);
+    float dry = ltDryExtinction(surfaceRange, day, rain);
+    radiance = mix(radiance, ltDayAir * unresolved, dry * access);
+#endif
+    float rainAir = 0.83*rain*day*(1.0-exp(-0.0044*max(surfaceRange-5.0,0.0)));
+    radiance = mix(radiance, vec3(0.31,0.35,0.42) * unresolved, rainAir);
+    radiance += measured * ssr.rgb;
     return max(mix(radiance, exposed, bedCover), vec3(0.0));
 }
 

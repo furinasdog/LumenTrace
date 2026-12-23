@@ -13,9 +13,25 @@ float ltContactVisibility(vec3 pos,vec3 n,vec3 light){
     if(all(equal(floor(origin),floor(origin+light*ltContactReach))))return 1.0;
     float coverage=ltVoxCoverage(origin);
     if(coverage<=0.0)return 1.0;
-    vec3 face;
-    float t;
-    uint word=ltVoxWalk(origin,light,3,ltContactReach,face,t);
+    // Match ltVoxWalk's boundary times, including near-zero components
+    // and simultaneous crossings. A unit ray cannot cross an axis twice.
+    vec3 dir=mix(vec3(-1.0),vec3(1.0),greaterThanEqual(light,vec3(0.0)));
+    vec3 invDir=dir*(1.0/max(abs(light),vec3(1e-7)));
+    vec3 nextT=(floor(origin)+max(dir,vec3(0.0))-origin)*invDir;
+    float t=min(nextT.x,min(nextT.y,nextT.z));
+    if(t>=ltContactReach)return 1.0;
+    bvec3 lanes=lessThanEqual(nextT,vec3(t));
+    uint word;
+    if(any(lessThan(mix(nextT,vec3(ltContactReach),lanes),vec3(ltContactReach)))){
+        // A missed partial shape can expose a solid in a later cell.
+        vec3 face;
+        word=ltVoxWalk(origin,light,3,ltContactReach,face,t);
+    }else{
+        // In the only cell, a miss and a partial hit both keep the map.
+        ivec3 cell=ivec3(floor(origin))+ivec3(vec3(lanes)*dir);
+        if(any(greaterThanEqual(uvec3(cell),uvec3(textureSize(ltVoxelSampler,0)))))return 1.0;
+        word=texelFetch(ltVoxelSampler,cell,0).r;
+    }
     uint kind=(word>>24u)&31u;
     // Avoid treating thin geometry, foliage or luminous cells as a
     // full occluder. Keep their original alpha-tested shadow instead.

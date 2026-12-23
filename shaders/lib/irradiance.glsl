@@ -21,7 +21,7 @@ vec3 ltKeySpectrum(vec3 sun) {
 #ifdef LT_NETHER
     return vec3(0.0);
 #elif defined LT_END
-    return vec3(0.87, 0.88, 0.90);
+    return vec3(0.87, 0.88, 0.82);
 #else
     // Direct irradiance goes to zero before the shadow projection
     // reverses. The sky remains illuminated throughout twilight.
@@ -47,8 +47,9 @@ vec3 ltAmbientField(float y, float sky, float day, float rain) {
     vec3 upper = vec3(0.072, 0.058, 0.068);
     vec3 lower = vec3(0.142, 0.069, 0.044);
 #elif defined LT_END
-    vec3 upper = vec3(0.042, 0.051, 0.079);
-    vec3 lower = vec3(0.039, 0.034, 0.035);
+    // Cooler sky above, warm reflected island light below.
+    vec3 upper = vec3(0.040, 0.049, 0.065);
+    vec3 lower = vec3(0.040, 0.039, 0.025);
 #else
     // Side-facing receivers see a smaller projected opening as the
     // canopy closes. Keep the unobstructed horizontal dome unchanged.

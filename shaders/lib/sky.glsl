@@ -5,6 +5,21 @@
 // path is for reflected rays that can be evaluated several times per pixel.
 #ifdef LT_OVERWORLD
 
+// Shared limiting radiance for horizontal night paths. The effective
+// column thins on rising rays and grows in precipitation.
+const vec3 ltNightAir = vec3(0.0165, 0.0180, 0.0260);
+float ltNightExtinction(float range, float vertical, float day, float rain) {
+    float path = max(0.0, range - 4.0);
+    float column = path / (1.0 + 0.032 * path * max(0.0, vertical));
+    return (1.0 - day) * (1.0 - exp(-(0.0105 + 0.0085 * rain) * column));
+}
+
+const vec3 ltDayAir = vec3(0.30, 0.375, 0.49);
+float ltDryExtinction(float range, float day, float rain) {
+    float path = max(0.0, range - 12.0);
+    return 0.32 * day * (1.0 - rain) * (1.0 - exp(-0.00125 * path));
+}
+
 float ltSkyNoise(vec2 p) {
     vec2 corner = floor(p);
     vec2 t = p - corner;
@@ -34,6 +49,14 @@ vec2 ltSkyPhase(float mu) {
 vec3 ltSkyAir(vec3 dir, vec3 sun, float day, float rain) {
     float up = max(dir.y, 0.0);
     float mu = clamp(dot(dir, sun), -1.0, 1.0);
+    float twilight = 1.0 - smoothstep(0.0, 0.37, abs(sun.y));
+    float lit = max(day, 0.70 * twilight * smoothstep(-0.23, 0.06, sun.y));
+    vec3 moon = vec3(0.048, 0.068, 0.14) * (0.010 / (1.010 + mu));
+    vec3 night = mix(ltNightAir, vec3(0.011, 0.012, 0.018),
+                     smoothstep(0.00, 0.82, up) * (1.0 - 0.5 * rain));
+    float lower = 0.45 + 0.55 * smoothstep(-0.43, 0.0, dir.y);
+    night += moon * (1.0 - rain);
+    if (lit <= 0.0) return night * lower;
     vec2 phase = ltSkyPhase(mu);
     // Finite slant column through the lower atmosphere. Account for the
     // solar path separately so low sun warms the haze before the zenith.
@@ -43,24 +66,21 @@ vec3 ltSkyAir(vec3 dir, vec3 sun, float day, float rain) {
     vec3 optical = vec3(0.053, 0.119, 0.303);
     vec3 single = 1.0 - exp(-mass * optical);
     vec3 solar = exp(-(solarMass - 1.0) * vec3(0.054, 0.145, 0.330));
-    vec3 air = single * mix(0.74, 1.0, phase.x) * vec3(0.83, 0.96, 1.16);
+    vec3 air = single * mix(0.74, 1.0, phase.x) * vec3(0.67, 0.82, 1.11);
     air *= mix(vec3(1.0), solar, 0.56 + 0.39 * haze);
-    air += vec3(0.57, 0.51, 0.35) * haze * mix(vec3(1.0), solar, 0.87);
+    air += vec3(0.34, 0.33, 0.27) * haze * mix(vec3(1.0), solar, 0.87);
     // The relatively broad aerosol lobe and the narrow disc have separate
     // angular support. The sun may be hidden while its surroundings glow.
-    air += solar * vec3(1.0, 0.941, 0.84) * (0.032 + 0.044 * haze) * phase.y;
-    float twilight = 1.0 - smoothstep(0.0, 0.37, abs(sun.y));
+    air += solar * vec3(1.0, 0.941, 0.84) * (0.024 + 0.030 * haze) * phase.y;
+    // Retain a bright, long horizon path without whitening the upper sky.
+    air *= mix(vec3(0.27, 0.33, 0.47), vec3(0.89), smoothstep(0.12, 0.50, haze));
     float toward = max(0.0, mu);
     vec3 sunset = vec3(0.084, 0.103, 0.177) + vec3(0.65, 0.353, 0.151) * haze;
     sunset += vec3(1.40, 0.564, 0.107) * haze * toward * toward;
     sunset += vec3(1.0, 0.65, 0.29) * 0.058 * phase.y;
     air = mix(air, sunset, twilight);
-    float lit = max(day, 0.70 * twilight * smoothstep(-0.23, 0.06, sun.y));
-    vec3 moon = vec3(0.048, 0.068, 0.14) * (0.010 / (1.010 + mu));
-    vec3 night = vec3(0.004, 0.009, 0.024) + vec3(0.045, 0.062, 0.083) * haze;
     vec3 storm = vec3(0.129, 0.179, 0.273) + vec3(0.37, 0.41, 0.48) * haze;
-    return mix(night + moon * (1.0 - rain), mix(air, storm, rain), lit)
-         * (0.45 + 0.55 * smoothstep(-0.43, 0.0, dir.y));
+    return mix(night, mix(air, storm, rain), lit) * lower;
 }
 
 // A wrapped wind path closes when the Iris animation counter resets.
@@ -84,7 +104,7 @@ vec3 ltSkyFast(vec3 dir, vec3 sun, float day, float rain) {
     if (clearDay < 1.0) {
         float bank = 0.72 * weather + 0.28 * ltSkyNoise(3.0 * p);
         float cover = smoothstep(0.57, 0.84, bank + 0.47 * rain);
-        vec3 scatter = mix(vec3(0.012, 0.020, 0.039), vec3(0.99, 1.015, 1.095), day);
+        vec3 scatter = mix(vec3(0.011, 0.013, 0.021), vec3(0.99, 1.015, 1.095), day);
         scatter *= 1.0 - 0.60 * rain;
         diffuseSky = mix(air, scatter, cover * smoothstep(0.01, 0.18, dir.y) * smoothstep(0.0, 12.0, top));
     }
@@ -101,7 +121,7 @@ vec3 ltSkyFast(vec3 dir, vec3 sun, float day, float rain) {
     // with less underside visible along shallow rays near the horizon.
     float core = smoothstep(0.64, 1.02, mass);
     float light = clamp(0.87 - 0.60 * core - 0.12 * elevation + 0.22 * eddy, 0.0, 1.0);
-    vec3 cloud = mix(vec3(0.092, 0.108, 0.169), vec3(1.65, 1.59, 1.55), light);
+    vec3 cloud = mix(vec3(0.092, 0.108, 0.169), vec3(1.50, 1.46, 1.43), light);
     return mix(diffuseSky, mix(air, cloud, cover * elevation), clearDay);
 }
 
@@ -159,11 +179,16 @@ vec4 ltSkyClouds(vec3 d, vec3 sun, float day, float rain) {
     float detail = 1.0 - smoothstep(8.0, 36.0, strideXZ);
     float fineDetail = 1.0 - smoothstep(4.0, 18.0, strideXZ);
     float opticalStep = min(exitDist - enter, 155.0) / float(LT_CLOUD_STEPS);
+    // Upper bound of the remaining density perturbation. A centred
+    // noise lookup is in [-.5,.5], including the interpolated slices.
+    // Only skip samples that cannot reach the shell density threshold.
+    float erosionBound = 0.1275 * detail * (1.0 + 0.635 * fineDetail);
+    float minBody = -0.0401 - erosionBound;
     vec2 sunShift = sun.xz * (0.215 / max(0.45, sun.y));
     vec2 wind = ltSkyWind();
     float dawn = 1.0 - smoothstep(0.0, 0.41, abs(sun.y));
     float rim = max(0.0, dot(d, sun));
-    vec3 topLight = mix(vec3(1.65, 1.59, 1.55), vec3(1.94, 1.18, 0.64), dawn);
+    vec3 topLight = mix(vec3(1.50, 1.46, 1.43), vec3(1.94, 1.18, 0.64), dawn);
     topLight = mix(topLight, vec3(0.50, 0.56, 0.68), rain);
     vec3 baseLight = mix(vec3(0.092, 0.108, 0.169), vec3(0.104, 0.135, 0.225), rain);
     topLight = mix(vec3(0.023, 0.034, 0.064), topLight, day);
@@ -177,6 +202,7 @@ vec4 ltSkyClouds(vec3 d, vec3 sun, float day, float rain) {
         vec3 pos = cameraPosition + d * distanceAlongRay;
         pos.y += 0.5 * curvature * distanceAlongRay * distanceAlongRay;
         float h = clamp((pos.y - base) / thickness, 0.0, 1.0);
+        if (h <= 0.0 || h >= 1.0) continue; // Zero shell density.
         vec2 p = pos.xz / 74.0 + wind;
         float weather = ltSkyNoise(p);
         // Tall, rounded towers grow from wet columns. A single sloped base
@@ -185,14 +211,14 @@ vec4 ltSkyClouds(vec3 d, vec3 sun, float day, float rain) {
         float shape = smoothstep(0.0, 0.24 - 0.13 * tower, h)
                     * (1.0 - smoothstep(0.20 + 0.24 * tower, 0.68 + 0.32 * tower, h));
         float body = weather + 0.76 * rain + 0.68 * shape - 1.316;
-        if (body < -0.52) continue;
+        if (body < minBody - 0.255 * curl) continue;
         vec2 broad = mat2(3.0, 2.0, -2.0, 3.0) * p;
         vec3 v = vec3(broad.x + h * 0.55, h * 2.24, broad.y - h * 0.36);
         float eddy = ltSkyVolume(v) - 0.50;
         // Adjacent billows retain a dense core rather than breaking up
         // into high-frequency streaks across the entire silhouette.
         body += 0.51 * curl * eddy;
-        if (body < -0.26) continue;
+        if (body < minBody) continue;
         if (detail > 0.0 && body < 0.42) {
             float edge = 1.0 - smoothstep(0.04, 0.42, body);
             vec3 warped = v + vec3(0.42, -0.25, 0.52) * eddy;
@@ -240,7 +266,7 @@ vec3 ltSky(vec3 dir, vec3 sun, float day, float rain) {
         vec3 bodies = vec3(14.0, 12.5, 9.25) * sunDisk;
         bodies += vec3(0.62, 0.798, 1.09) * moonDisk;
         if (day < 0.68 && rain < 0.97) {
-            bodies += vec3(0.48, 0.56, 0.69) * (1.0 - smoothstep(0.015, 0.68, day)) * ltSkyStars(dir) * smoothstep(0.0, 0.35, dir.y);
+            bodies += vec3(0.22, 0.25, 0.32) * (1.0 - smoothstep(0.015, 0.68, day)) * ltSkyStars(dir) * smoothstep(0.0, 0.35, dir.y);
         }
         color += bodies * smoothstep(-0.07, 0.02, dir.y) * (1.0 - rain) * (1.0 - rain);
     }
@@ -258,7 +284,9 @@ vec3 ltSky(vec3 dir, vec3 sun, float day, float rain) {
     vec4 cloud = ltSkyClouds(dir, sun, day, rain);
     // Forward scatter from the long, humid path below the cloud base.
     float path=rain*day*exp2(-4.8*max(0.0,dir.y));
-    return color*(1.0-cloud.a)+cloud.rgb+vec3(0.072,0.097,0.151)*path;
+    vec3 sky = color*(1.0-cloud.a)+cloud.rgb+vec3(0.072,0.097,0.151)*path;
+    float night = (1.0-day) * (1.0-smoothstep(0.0,0.73,dir.y));
+    return mix(sky,ltNightAir,night*(0.72+0.17*rain)*(1.0-smoothstep(-0.32,0.0,sun.y)));
 }
 
 #elif defined LT_END

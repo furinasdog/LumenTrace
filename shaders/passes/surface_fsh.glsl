@@ -30,24 +30,37 @@ void main(){
     vec4 texel=texture(gtexture,ltTex,ltId==3 ? 0.48:0.36*ground);
     float lod=textureQueryLod(gtexture,ltTex).x;
     vec2 du=dFdx(ltTex),dv=dFdy(ltTex);
-    mat3 basis=ltSurfaceBasis(n,dFdx(ltPos),dFdy(ltPos),du,dv);
-    vec3 eye=ltEye()-ltPos;
-    float distanceToEye=length(eye);
+    // Preserve quad derivatives before rejecting cutouts. Displacement
+    // changes RGB only, so the original alpha decides coverage.
+    vec3 dx=dFdx(ltPos),dy=dFdy(ltPos);
+    float coverage=texel.a*ltColor.a;
+#ifndef LT_GBUFFERS_TERRAIN_SOLID
+    coverage/=max(ltColor.a,0.01);
+#endif
+    if(coverage<max(alphaTestRef,0.08))discard;
+    float distanceToEye=length(ltPos-ltEye());
     float relief=1.0-smoothstep(10.0,36.0,distanceToEye);
-    if(ltId==2 || ltId==3 || ltId==14 || texel.a<0.99 || dot(basis[1],basis[1])<0.5)relief=0.0;
+    if(ltId==2 || ltId==3 || ltId==14 || texel.a<0.99)relief=0.0;
+    mat3 basis=mat3(0.0);
+    if(relief>0.0){
+        basis=ltSurfaceBasis(n,dx,dy,du,dv);
+        if(dot(basis[1],basis[1])<0.5)relief=0.0;
+    }
     vec2 uv=ltTex;
     vec4 map=vec4(0.5,0.5,1.0,1.0);
     if(relief>0.0){
         map=textureGrad(normals,uv,du,dv);
-        vec3 view=transpose(basis)*eye/max(0.001,distanceToEye);
-        float heightWeight=(1.0-smoothstep(4.0,12.0,distanceToEye))*(1.0-smoothstep(0.0,1.5,lod));
-        uv=ltHeightUV(ltTex,view,map,heightWeight,du,dv);
-        if(any(notEqual(uv,ltTex))){
-            vec4 shifted=textureGrad(gtexture,uv,du,dv);
-            if(shifted.a>=0.99){
-                texel.rgb=shifted.rgb;
-                map=textureGrad(normals,uv,du,dv);
-            }else uv=ltTex;
+        if(distanceToEye<12.0 && lod<1.5 && map.a>0.0 && map.a<0.999){
+            vec3 view=transpose(basis)*(ltEye()-ltPos)/max(0.001,distanceToEye);
+            float heightWeight=(1.0-smoothstep(4.0,12.0,distanceToEye))*(1.0-smoothstep(0.0,1.5,lod));
+            uv=ltHeightUV(ltTex,view,map,heightWeight,du,dv);
+            if(any(notEqual(uv,ltTex))){
+                vec4 shifted=textureGrad(gtexture,uv,du,dv);
+                if(shifted.a>=0.99){
+                    texel.rgb=shifted.rgb;
+                    map=textureGrad(normals,uv,du,dv);
+                }else uv=ltTex;
+            }
         }
     }
     vec4 surface=textureGrad(specular,uv,du,dv);
@@ -62,16 +75,15 @@ void main(){
     vec4 texel=texture(gtexture,ltTex)*ltColor;
 #endif
 #endif
-    float coverage=texel.a;
-#if defined LT_GBUFFERS_TERRAIN || defined LT_GBUFFERS_TERRAIN_CUTOUT
-    coverage/=max(ltColor.a,0.01);
+#ifndef LT_MAPPED_TERRAIN
+    if(texel.a<max(alphaTestRef,0.08))discard;
+    float distanceToEye=length(ltPos-ltEye());
 #endif
-    if(coverage<max(alphaTestRef,0.08))discard;
     vec2 light=ltLevel;
     float ao=1.0;
 #if defined LT_GBUFFERS_TERRAIN || defined LT_GBUFFERS_TERRAIN_CUTOUT || defined LT_GBUFFERS_TERRAIN_SOLID
     ao=mix(0.55,1.0,ltColor.a);
-    ltReliefNormal(basis,map,spec.r,relief,n,ao);
+    if(relief>0.0)ltReliefNormal(basis,map,spec.r,relief,n,ao);
     // LabPBR emitter mask occupies the unused gloss slot on luminous
     // texels only. Leave unlit trim and absent maps on the usual path.
     if((ltId==11 || ltId==12 || ltId==13 || ltId==15)
@@ -87,5 +99,5 @@ void main(){
 #endif
     pigment=vec4(texel.rgb,float(ltId)/255.0);
     frameData=vec4(ltPackNormal(n),light);
-    materialData=vec4(length(ltPos-ltEye()),ao,spec);
+    materialData=vec4(distanceToEye,ao,spec);
 }

@@ -29,7 +29,15 @@ void main(){
     vec2 uv=gl_FragCoord.xy/vec2(viewWidth,viewHeight);
     vec3 n=dot(ltN,ltN)>0.1?normalize(ltN):vec3(0,1,0);
     if (ltId==10){
-        float light=isEyeInWater==1 ? 0.0 : ltVisible(ltPos,n,ltLevel.y);
+#ifdef LT_GBUFFERS_WATER
+        // Restoring gl_FragDepth can disable early depth rejection.
+        // Skip occluded water before tracing; keep equal-depth fragments
+        // and the existing hardware depth test for translucent layers.
+        float opaqueDepth=texelFetch(depthtex1,ivec2(gl_FragCoord.xy),0).r;
+        if(gl_FragDepth>opaqueDepth+0.00000025)discard;
+#endif
+        // Direct water lighting has zero weight at night or in full rain.
+        float light=isEyeInWater==1 || day==0.0 || rain==1.0 ? 0.0 : ltVisible(ltPos,n,ltLevel.y);
         layer=vec4(ltWater(ltPos,n,uv,sun,day,rain,ltLevel.y,light,ltColor.rgb),1.0);
         return;
     }

@@ -67,15 +67,19 @@ void main(){
             if(meta.w*255.0>229.5){
                 vec3 a=pow(texelFetch(colortex1,xy,0).rgb,vec3(2.16));
                 float grazing=pow(1.0-ltSat(-dot(n,view)),5.0);
-                target*=LT_HARDWARE*mix(a,vec3(1.0),0.045+0.44*grazing);
+                target*=LT_HARDWARE*ltMetalTint(a,grazing);
             }
             rgb+=(target-lit.rgb)*trust*(-lit.a)*(1.0-overlay.a);
         }
     }
 #endif
     float waterDepth=texelFetch(colortex9,xy,0).r;
-    float distanceToLayer=ltDistance(view,waterDepth);
-    bool distantWater=waterDepth>1.0 && overlay.a<0.995 && (d<=0.0 || distanceToLayer<d);
+    bool distantWater=waterDepth>1.0 && overlay.a<0.995;
+    float distanceToLayer=0.0;
+    if(distantWater){
+        distanceToLayer=ltDistance(view,waterDepth);
+        distantWater=(d<=0.0 || distanceToLayer<d);
+    }
     if(distantWater){
         lightSeed=vec4(0);
         vec3 s=ltSolar();
@@ -126,6 +130,12 @@ void main(){
             vec3 mean=0.25*sum;
             float curvature=abs(dot(rgb-mean,ltLuma))/(0.018+dot(hi-lo,ltLuma));
             rgb=mix(rgb,mean,0.48*farWeight*smoothstep(0.28,0.78,curvature));
+            // Reconstruct isolated, undersampled wave reflections from
+            // the current cross. Keep a coherent edge and the near field.
+            if(opacity>0.995 && isEyeInWater==0){
+                float footprint=smoothstep(6.0,28.0,d);
+                rgb=mix(rgb,mean,0.56*footprint*smoothstep(0.26,0.75,curvature));
+            }
             float weight=mix(0.81,0.36+0.18*farWeight,smoothstep(0.05,6.0,motion))*(1.0-0.65*opacity);
 #ifdef LT_OVERWORLD
             // Sky history has rotation but no cloud parallax or wind.

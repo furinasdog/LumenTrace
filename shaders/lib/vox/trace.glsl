@@ -106,7 +106,11 @@ uint ltVoxWalk(vec3 origin, vec3 ray, int budget, float reach,
 vec3 ltVoxAlbedo(uint word) {
     vec3 tint = vec3((word >> 11u) & 31u, (word >> 5u) & 63u, word & 31u)
               / vec3(31, 63, 31);
-    return tint*tint;
+    // The field stores diffuse exitance. A conductor redirects most
+    // incoming flux instead of painting nearby faces with its base
+    // colour. Leave a small unresolved rough return for secondary hits.
+    bool conductor = ((word >> 24u) & 31u) == 8u;
+    return tint*tint * (conductor ? 0.14 : 1.0);
 }
 vec3 ltVoxLit(uint word, vec3 face, vec3 sun, float day, float rain, float visibility, float pointShare) {
     uint kind = (word >> 24u) & 31u;

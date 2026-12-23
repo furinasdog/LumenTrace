@@ -62,6 +62,17 @@ float ltRain(){
     return 0.0;
 #endif
 }
+// Keep the relative channel strengths of a conductor. Lifting each
+// channel separately would bleach gold and copper in dark reflections.
+vec3 ltMetalTint(vec3 albedo,float grazing){
+    float peak=max(albedo.r,max(albedo.g,albedo.b));
+    vec3 f0=albedo*inversesqrt(0.18+0.82*peak);
+    // A neutral conductor returns a broader spectrum. Use one
+    // attenuation for all channels, keeping the highlight achromatic.
+    float neutral=min(albedo.r,min(albedo.g,albedo.b))/max(peak,0.001);
+    f0*=0.74+0.26*neutral;
+    return mix(f0,vec3(1.0),0.052+0.62*grazing);
+}
 // Range shared by the screen probe and the complementary far field.
 float ltProbeSupport(float range){
     return 1.0-smoothstep(10.0,18.0,range);

@@ -14,23 +14,28 @@ layout(location=0) out vec4 color;
 // A quadratic B-spline covers three probes on each axis. Weights sum to
 // unity on a continuous surface. Remove incompatible normals and depths
 // before normalisation to protect silhouettes and thin geometry.
-vec4 ltGather(vec2 uv,float range,vec3 normal,out float share){
+vec4 ltGather(ivec2 pixel,float range,vec3 normal,out float share){
     share=0.0;
     if(range>=66.0)return vec4(0.0);
-    vec2 px=uv*vec2(viewWidth,viewHeight)*0.5-0.25;
-    ivec2 base=ivec2(floor(px+0.5));
-    vec2 d=px-vec2(base);
-    vec2 w[3]=vec2[3](0.5*(0.5-d)*(0.5-d),0.75-d*d,0.5*(0.5+d)*(0.5+d));
+    // Pixel centres alternate between probe centres and half-steps.
+    // These are the exact quadratic B-spline weights at both phases.
+    ivec2 base=(pixel+1)/2;
+    vec2 halfStep=vec2(pixel & 1);
+    vec2 w[3]=vec2[3](0.125+0.375*halfStep,0.75-0.25*halfStep,0.125*(1.0-halfStep));
+    float invDepthWidth=1.0/(0.042+0.009*range);
     vec4 accum=vec4(0);
     float total=0.0;
+    // Keep the fetches coherent across each 2x2 group. Columns with
+    // a zero weight alternate lanes, so branching serialises the group.
     for(int i=0;i<9;++i){
         ivec2 offset=ivec2(i%3,i/3);
+        float spatial=w[offset.x].x*w[offset.y].y;
         ivec2 addr=clamp(base+offset-1,ivec2(0),textureSize(colortex7,0)-1);
         vec4 tap=texelFetch(colortex7,addr,0);
         vec4 guide=texelFetch(colortex10,addr,0);
         float agreement=smoothstep(0.62,0.98,dot(ltNormal(guide.xy),normal));
-        float dz=abs(guide.a-range)/(0.042+0.009*range);
-        float weight=w[offset.x].x*w[offset.y].y*agreement*float(guide.a>0.0)/(1.0+dz*dz);
+        float dz=abs(guide.a-range)*invDepthWidth;
+        float weight=spatial*agreement*float(guide.a>0.0)/(1.0+dz*dz);
         accum+=vec4(tap.rgb,guide.b)*weight;
         share+=tap.a*weight;
         total+=weight;
@@ -169,7 +174,7 @@ void main(){
     float pool=block*block*block*block;
     float nearLamp=pool*pool;
     float share=0.0;
-    vec4 gathered=lod?vec4(0.0):ltGather(ltUV,range,n,share);
+    vec4 gathered=lod?vec4(0.0):ltGather(pixel,range,n,share);
     // Only subtract energy represented by visible local sources. Held light
     // and extended emitters still need their own contribution.
     float carry=0.47*held/(1.0+0.38*range*range);
@@ -352,7 +357,11 @@ void main(){
         // These dimensions do not populate the skylight channel.
         float access=(0.18+0.42*skyView)*apertureAO;
 #endif
-        vec3 mirror=ltSkyFast(r,sun,day,rain)*access+diffuse*(0.23+0.23*rough);
+        // The scalar field cannot resolve emitter direction. Restrict
+        // its contribution on a polished conductor to the broad lobe.
+        float ambientShare=mix(1.0,0.12+0.88*rough,metal);
+        vec3 mirror=diffuse*((0.23+0.23*rough)*ambientShare);
+        if(access>0.0)mirror+=ltSkyFast(r,sun,day,rain)*access;
 #ifdef LT_REFLECT
         if(range<40.0 && (metal>0.05||rough<0.48)){
             vec4 hit=ltVoxelReflection(p,biasNormal,r,sun,day,rain,rough);
@@ -374,9 +383,16 @@ void main(){
             if(metal==0.0)spec=(spec-screenShare)/(1.0-screenShare);
         }
 #endif
-        vec3 tint=mix(a,vec3(1.0),0.045+0.44*grazing);
-        vec3 hardware=0.085*rgb+tint*(0.53+0.30*skyView)*reflected;
-        hardware+=tint*(0.12+0.16*up)*diffuse;
+        vec3 tint=ltMetalTint(a,grazing);
+        // Broad skylight fills in the rough lobe. In a closed space,
+        // directional emitters already appear in the reflected ray.
+        float skyFill=0.0;
+#ifdef LT_OVERWORLD
+        skyFill=smoothstep(0.20,0.92,sky)*day;
+#endif
+        vec3 hardware=(0.016+0.06*skyFill)*rgb+tint*(0.63+0.26*skyView)*reflected;
+        float broad=0.014+0.24*rough+0.035*up;
+        hardware+=tint*diffuse*(broad+skyFill*(0.51+0.30*rough));
         rgb=mix(mix(rgb,reflected,spec),LT_HARDWARE*hardware,metal);
     }
 #ifdef LT_OVERWORLD
@@ -386,11 +402,11 @@ void main(){
     float openPath=max(observedSky,smoothstep(0.04,0.65,sky));
     float veil=mix(smoothstep(0.43,0.93,sky),openPath,smoothstep(8.0,42.0,range));
     float air=0.83*rain*day*veil*(1.0-exp(-0.0044*max(0.0,range-5.0)));
-    float distanceInAir=max(0.0,range-16.0);
-    float dry=(1.0-exp(-0.00135*distanceInAir))*veil*(1.0-rain);
-    vec3 horizon=mix(vec3(0.015,0.017,0.026),vec3(0.26,0.32,0.40),day);
+    float dry=ltDryExtinction(range,day,rain)*veil;
+    float mist=ltNightExtinction(range,ray.y,day,rain)*veil;
     if(isEyeInWater==0){
-        rgb=mix(rgb,horizon,dry*mix(0.74,0.24,day));
+        rgb=mix(rgb,ltNightAir,mist);
+        rgb=mix(rgb,ltDayAir,dry);
         rgb=mix(rgb,vec3(0.38,0.44,0.54),air);
     }
 #elif defined LT_END
