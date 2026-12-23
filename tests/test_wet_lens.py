@@ -1,5 +1,7 @@
 """Lens state and render-order contracts for a water exit."""
+import math
 import re
+import statistics
 import unittest
 
 import build
@@ -12,6 +14,32 @@ class WetLensTests(unittest.TestCase):
 
     def source(self, path):
         return self.pack["shaders/" + path].decode("utf8")
+
+    def test_placement_keeps_fractional_exit_seeds_and_independent_lanes(self):
+        source = self.source("lib/wet_lens.glsl")
+        placement = source.split("vec3 ltWetSite(vec2 cell) {")[1].split("}")[0]
+        self.assertEqual(source.count("ltWetSite("), 4)
+        self.assertNotIn("ltWetHash", source)
+        self.assertIn("floor(cell * 256.0)", placement)
+        self.assertIn("site >> 10u, site >> 20u", placement)
+        ax, ay, offset, multiplier = (int(x, 16) for x in re.findall(r"0x([0-9A-F]+)u", placement))
+        shifts = [int(x) for x in re.findall(r"site \^= site >> (\d+)u", placement)]
+
+        def site(x, y):
+            word = (math.floor(x*256)*ax + math.floor(y*256)*ay + offset) & 0xffffffff
+            word = ((word ^ (word >> shifts[0])) * multiplier) & 0xffffffff
+            word ^= word >> shifts[1]
+            return tuple((((word >> k) & 1023) + 0.5) / 1024 for k in (0, 10, 20))
+
+        points = [site(x, y) for x in range(-16, 70) for y in range(12, 98)]
+        self.assertNotEqual(site(-2, 0.25), site(-2, 0.75))
+        self.assertEqual(len(set(points)), len(points))
+        channels = list(zip(*points))
+        for lane, other in zip(channels, channels[1:] + channels[:1]):
+            self.assertAlmostEqual(statistics.mean(lane), 0.5, delta=0.025)
+            self.assertAlmostEqual(statistics.pstdev(lane), math.sqrt(1/12), delta=0.015)
+            self.assertLess(abs(statistics.correlation(lane, other)), 0.06)
+            self.assertLess(abs(statistics.correlation(lane[1:], lane[:-1])), 0.06)
 
     def test_event_uses_persistent_single_pixel_and_real_time(self):
         meter = self.source("passes/meter_fsh.glsl")

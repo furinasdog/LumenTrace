@@ -38,9 +38,10 @@ float ltSkyVolume(vec3 p) {
     return mix(ltSkyNoise(uv), ltSkyNoise(uv + jump), f * f * (3.0 - 2.0 * f));
 }
 
-// Angular terms adapted from Eric Bruneton (2017), atmosphere/functions.glsl.
-// BSD-3-Clause notice in LICENSE.Bruneton. These are relative to isotropic
-// scattering (4 pi times the normalized phase), so the integral mean is one.
+// Angular terms adapted from atmosphere/functions.glsl (Eric Bruneton,
+// 2017 and INRIA, 2008). Both BSD-3-Clause notices are in LICENSE.Bruneton.
+// Relative to isotropic scattering (4 pi times the normalized phase),
+// the integral mean is one.
 vec2 ltSkyPhase(float mu) {
     const float g = 0.78;
     float rayleigh = 0.75 * (1.0 + mu * mu);

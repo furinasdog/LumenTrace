@@ -10,6 +10,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import build
+import release
 from scripts import validate
 
 
@@ -32,6 +33,22 @@ class PackTests(unittest.TestCase):
                     self.assertFalse(name.endswith((".zip", ".lt")))
                     if name.endswith(".glsl"):
                         validate.expand(self.files, name)
+
+    def test_packaged_credits_match_pinned_sources(self):
+        # Pin the entire notice, including conditions and disclaimers.
+        # The upstream Git blob identifiers are recorded in PROVENANCE.md.
+        expected = {
+            "LICENSE.Bruneton": "f5dd0ba32938bbaa761d7915b4314ad730ea6fe9d68c67e9f7e09b01ae536c19",
+            "LICENSE.Hoskins": "55905edcfa8d419563983c2b0fe4d8e6d8dcc9fd2da57757a1d5f1a551039476",
+        }
+        source = self.files["PROVENANCE.md"].decode()
+        for name, digest in expected.items():
+            self.assertEqual(hashlib.sha256(self.files[name]).hexdigest(), digest, name)
+            self.assertIn(name, source)
+        for credit in ("2017 Eric Bruneton", "2008 INRIA", "Krzysztof Narkowicz",
+                       "CC0-1.0", "David Hoskins", "ltDropRandom", "ltWetHash", "GPL-3.0-only"):
+            self.assertIn(credit, source)
+        self.assertIn("CC0-1.0", self.files["shaders/passes/display_fsh.glsl"].decode())
 
     def test_every_program_links_to_both_sources(self):
         self.assertEqual(set(build.DIMS), {"world0", "world-1", "world1"})
@@ -91,7 +108,10 @@ class PackTests(unittest.TestCase):
                     self.assertEqual(first, build.build().read_bytes())
                 checksum = pack.with_suffix(".zip.sha256").read_text(encoding="ascii").split()
                 self.assertEqual(checksum, [hashlib.sha256(first).hexdigest(), pack.name])
+                notices = release.write_notices(pack).read_bytes()
                 with ZipFile(pack) as archive:
+                    for name in ("PROVENANCE.md", "LICENSE.Bruneton", "LICENSE.Hoskins", "LICENSE.MIT"):
+                        self.assertIn(archive.read(name), notices, name)
                     self.assertIsNone(archive.testzip())
                     self.assertEqual(archive.namelist(), sorted(self.files))
                     for name, data in self.files.items():

@@ -7,6 +7,8 @@ uniform sampler2D colortex1;
 #endif
 in vec2 ltUV;
 layout(location=0) out vec4 displayColor;
+// GLSL adaptation of Krzysztof Narkowicz's ACESFilm fit (2016).
+// CC0-1.0 for this fit. See PROVENANCE.md for the original publication.
 vec3 ltTone(vec3 x){
     vec3 a=x*(2.51*x+0.03);
     vec3 b=x*(2.43*x+0.59)+0.14;

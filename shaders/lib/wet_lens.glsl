@@ -3,10 +3,17 @@
 
 // Image-plane coordinates in frame heights. Stable random sites live on
 // the glass. The only clock is the time since this particular water exit.
-vec3 ltWetHash(vec2 cell) {
-    vec3 v = fract(cell.xyx * vec3(0.1079, 0.1137, 0.1031));
-    v += dot(v, v.zyx + 18.37);
-    return fract((v.xxy + v.yzz) * v.zyx);
+// Place beads on the lens grid. One coordinate can carry a fractional
+// offset fixed at water exit. Keep eight fractional bits before combining
+// the axes, then split the mixed word into three uniform 10-bit bins.
+vec3 ltWetSite(vec2 cell) {
+    uvec2 grid = uvec2(ivec2(floor(cell * 256.0)));
+    uint site = grid.x * 0xA27C419Du + grid.y * 0x6853D2B7u + 0x2FBD680Bu;
+    site ^= site >> 15u;
+    site *= 0xD357962Du;
+    site ^= site >> 12u;
+    uvec3 bins = uvec3(site, site >> 10u, site >> 20u) & 1023u;
+    return (vec3(bins) + 0.5) * (1.0 / 1024.0);
 }
 
 vec2 ltWetNoise(vec2 p) {
@@ -47,8 +54,8 @@ vec2 ltDrain(vec2 p, float t, vec2 phase) {
 // follows the path of the head and narrows where it has already drained.
 vec2 ltRivulet(vec2 p, float t, float seed, float pitch, float rate) {
     float u = p.x / pitch + seed;
-    vec3 r = ltWetHash(vec2(floor(u), seed+0.34));
-    vec3 q = ltWetHash(vec2(seed-7.8, floor(u)));
+    vec3 r = ltWetSite(vec2(floor(u), seed+0.34));
+    vec3 q = ltWetSite(vec2(seed-7.8, floor(u)));
     float start = 0.22 + 0.82 * r.x;
     float lag = 0.09 + 0.27 * (1.0-start) + 0.64 * q.z*q.z;
     float a = max(0.0,t-lag);
@@ -91,7 +98,7 @@ vec2 ltRivulet(vec2 p, float t, float seed, float pitch, float rate) {
 // aperture footprint, not the focal distance of the background scenery.
 vec2 ltResidue(vec2 p, float t, vec2 phase) {
     vec2 uv = p*vec2(9.0,10.5) + phase;
-    vec3 r = ltWetHash(floor(uv));
+    vec3 r = ltWetSite(floor(uv));
     vec2 q = fract(uv)-0.5 + 0.55*(r.xy-0.5);
     float f = 1.0-smoothstep(0.68 + 1.47*r.x,2.28 + 2.10*r.y,t);
     float spot = 1.0-smoothstep(0.0,0.038,dot(q,q));
