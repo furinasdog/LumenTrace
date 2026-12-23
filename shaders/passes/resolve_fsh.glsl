@@ -84,7 +84,7 @@ void main(){
         lightSeed=vec4(0);
         vec3 s=ltSolar();
         vec3 surface=ltWater(ltEye()+view*distanceToLayer,vec3(0,1,0),ltUV,s,ltDay(s),ltRain(),
-                             0.98,0.90,vec3(0.26,0.45,0.89));
+                             0.98,0.90,vec3(0.26,0.45,0.89),texelFetch(depthtex1,xy,0).r);
         rgb=overlay.rgb+surface*(1.0-overlay.a);
         d=distanceToLayer;
     }

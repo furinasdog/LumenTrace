@@ -101,6 +101,16 @@ class OpticsTests(unittest.TestCase):
         self.assertIn("ltVoxAlbedo(word)", shader("passes/radiance_csh"))
         self.assertNotIn("conductor", trace.split("if(ltPointEmitter(kind)){")[1].split("}")[0])
 
+    def test_water_reuses_opaque_depth_without_using_atlas_data(self):
+        layer = shader("passes/layer_fsh")
+        self.assertLess(layer.index("dFdx(ltTex)"), layer.index("if (ltId==10)"))
+        self.assertLess(layer.index("ltWater("), layer.index("textureGrad(gtexture"))
+        water = shader("lib/water")
+        for function in ("ltWaterBottom", "ltAirThroughWater"):
+            self.assertIn(function + "(uv, opaqueDepth, view,", water)
+        self.assertNotIn("textureLod(depthtex1, uv,", water)
+        self.assertIn("textureLod(depthtex1, candidate,", water)
+
     def test_interleaved_depth_reads_keep_crossing_order(self):
         water = shader("lib/water")
         self.assertIn("bool first = inFront && z1 < a.w;", water)

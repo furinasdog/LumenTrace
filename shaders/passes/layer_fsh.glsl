@@ -22,25 +22,29 @@ void main(){
     gl_FragDepth=ltId==10 ? clamp(0.5+0.5*ltNativeClipZ*gl_FragCoord.w,0.0,1.0)
                           : gl_FragCoord.z;
 #endif
-    vec4 texel=texture(gtexture,ltTex);
-    vec4 t=texel*ltColor;
+    // Preserve derivatives across the cutout boundary. Water uses
+    // biome tint and procedural waves, so it needs no atlas lookup.
+    vec2 du=dFdx(ltTex),dv=dFdy(ltTex);
     vec3 sun=ltSolar();
     float day=ltDay(sun),rain=ltRain();
     vec2 uv=gl_FragCoord.xy/vec2(viewWidth,viewHeight);
     vec3 n=dot(ltN,ltN)>0.1?normalize(ltN):vec3(0,1,0);
     if (ltId==10){
+        // Reuse the same full-resolution depth for the bed and exit ray.
+        float opaqueDepth=texelFetch(depthtex1,ivec2(gl_FragCoord.xy),0).r;
 #ifdef LT_GBUFFERS_WATER
         // Restoring gl_FragDepth can disable early depth rejection.
         // Skip occluded water before tracing; keep equal-depth fragments
         // and the existing hardware depth test for translucent layers.
-        float opaqueDepth=texelFetch(depthtex1,ivec2(gl_FragCoord.xy),0).r;
         if(gl_FragDepth>opaqueDepth+0.00000025)discard;
 #endif
         // Direct water lighting has zero weight at night or in full rain.
         float light=isEyeInWater==1 || day==0.0 || rain==1.0 ? 0.0 : ltVisible(ltPos,n,ltLevel.y);
-        layer=vec4(ltWater(ltPos,n,uv,sun,day,rain,ltLevel.y,light,ltColor.rgb),1.0);
+        layer=vec4(ltWater(ltPos,n,uv,sun,day,rain,ltLevel.y,light,ltColor.rgb,opaqueDepth),1.0);
         return;
     }
+    vec4 texel=textureGrad(gtexture,ltTex,du,dv);
+    vec4 t=texel*ltColor;
     if(t.a<0.006)discard;
     float alpha=clamp(t.a,0.0,1.0);
     vec3 value=t.rgb*t.rgb*(vec3(0.055)+vec3(0.9,0.54,0.31)*pow(ltLevel.x,3.0)+day*ltLevel.y*0.66);

@@ -216,9 +216,8 @@ vec4 ltScreenReflection(vec3 origin, vec3 direction, vec3 plane, out float trave
 
 // A smaller plane offset accounts for missing data behind submerged
 // geometry. Fade offsets before they can pull in off-screen colours.
-vec3 ltWaterBottom(vec2 uv, vec3 view, vec3 incident, vec3 plane, vec3 n,
+vec3 ltWaterBottom(vec2 uv, float depth, vec3 view, vec3 incident, vec3 plane, vec3 n,
                    out float path, out vec3 floorPos) {
-    float depth = textureLod(depthtex1, uv, 0.0).r;
     path = 96.0;
     floorPos = vec3(0.0);
     vec3 back;
@@ -286,9 +285,8 @@ vec3 ltWaterScatter(float day) {
 // Inside Snell's window, reproject the outgoing air ray. The apparent
 // displacement shrinks for objects close to the surface and near the edge
 // of the capture, where continuing the ray would sample outside the frame.
-vec3 ltAirThroughWater(vec2 uv, vec3 view, vec3 incident, vec3 n, vec3 plane) {
+vec3 ltAirThroughWater(vec2 uv, float z, vec3 view, vec3 incident, vec3 n, vec3 plane) {
     vec3 air = refract(incident, n, 1.333);
-    float z = textureLod(depthtex1, uv, 0.0).r;
     vec3 delta = ltWaterView(uv, z) - view;
     float distanceInAir = z < 1.0 ? max(dot(delta, incident), 0.0) : 1024.0;
     vec4 clip = gbufferProjection * vec4(view + distanceInAir * air, 1.0);
@@ -326,7 +324,7 @@ vec3 ltWaterColumn(vec3 bed, float path, float column, float access, float day,
 }
 
 vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
-             float skylight, float sunVisible, vec3 tint) {
+             float skylight, float sunVisible, vec3 tint, float opaqueDepth) {
     mat3 toView = mat3(gbufferModelView);
     vec3 view = (gbufferModelView * vec4(pos, 1.0)).xyz;
     vec3 incident = normalize(view - ltViewOffset());
@@ -366,8 +364,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         bedCover = (1.0 - smoothstep(0.38 * near, 0.155, -clearance))
                  * smoothstep(0.001, 0.037, -rd.y);
         if (bedCover > 0.0) {
-            float z = textureLod(depthtex1, uv, 0.0).r;
-            float lengthInWater = z < 1.0 ? length(ltWaterView(uv, z) - view) : 128.0;
+            float lengthInWater = opaqueDepth < 1.0 ? length(ltWaterView(uv, opaqueDepth) - view) : 128.0;
             vec3 bed = textureLod(colortex8, uv, 0.0).rgb;
             float column = min(14.0,-rd.y * lengthInWater) * access;
             vec3 volume = ltWaterColumn(bed,lengthInWater,column,access,day,rain,direct,sun.y,biome);
@@ -544,7 +541,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         mirror = mix(mirror, ltWaterScatter(day), broad);
         vec3 submerged = mirror;
         if (fresnel < 0.9999) {
-            vec3 air = ltAirThroughWater(uv, view, incident, toView * n, planeView);
+            vec3 air = ltAirThroughWater(uv, opaqueDepth, view, incident, toView * n, planeView);
             submerged = mix(air, mirror, fresnel);
         }
         return mix(submerged, exposed, airCover);
@@ -552,7 +549,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
 
     float path;
     vec3 floorPos;
-    vec3 bottom = ltWaterBottom(uv, view, incident, planeView, toView * n, path, floorPos);
+    vec3 bottom = ltWaterBottom(uv, opaqueDepth, view, incident, planeView, toView * n, path, floorPos);
     if (direct > 0.002 && path < 14.0 && footprint < 0.18) {
         float caustic = ltFocus(floorPos.xz);
         float strength = direct * smoothstep(0.04, 0.70, path)

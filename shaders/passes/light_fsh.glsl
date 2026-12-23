@@ -392,7 +392,12 @@ void main(){
 #endif
         vec3 hardware=(0.016+0.06*skyFill)*rgb+tint*(0.63+0.26*skyView)*reflected;
         float broad=0.014+0.24*rough+0.035*up;
-        hardware+=tint*diffuse*(broad+skyFill*(0.51+0.30*rough));
+        // A rough reflector also returns light scattered between facets.
+        // The weakest channel bounds the broadband part of that energy.
+        // Use the local incident field, even where there is no sky.
+        float sharedBand=ltBroadbandFraction(a);
+        float multiple=sharedBand*sharedBand*(0.28+0.45*rough);
+        hardware+=tint*diffuse*(broad+multiple+skyFill*(0.51+0.30*rough));
         rgb=mix(mix(rgb,reflected,spec),LT_HARDWARE*hardware,metal);
     }
 #ifdef LT_OVERWORLD
