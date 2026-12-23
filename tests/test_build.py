@@ -27,16 +27,18 @@ class PackTests(unittest.TestCase):
             with self.subTest(file=name):
                 self.assertFalse(set(name.split("/")) & {"", ".", "..", "changes", "include"})
                 self.assertNotIn("\\", name)
+                # The standalone archive also ships the changelog and credits.
+                self.assertNotRegex(data.decode().lower(), r"\b(?:photon|sixthsurge)\b")
                 if "/" in name:
                     self.assertTrue(name.startswith("shaders/"))
-                    self.assertNotRegex(data.decode().lower(), r"\b(?:photon|iterationrp)\b|\.lt\b")
+                    self.assertNotRegex(data.decode().lower(), r"\biterationrp\b|\.lt\b")
                     self.assertFalse(name.endswith((".zip", ".lt")))
                     if name.endswith(".glsl"):
                         validate.expand(self.files, name)
 
     def test_packaged_credits_match_pinned_sources(self):
         # Pin the entire notice, including conditions and disclaimers.
-        # The upstream Git blob identifiers are recorded in PROVENANCE.md.
+        # PROVENANCE.md records the source and scope of these notices.
         expected = {
             "LICENSE.Bruneton": "f5dd0ba32938bbaa761d7915b4314ad730ea6fe9d68c67e9f7e09b01ae536c19",
             "LICENSE.Hoskins": "55905edcfa8d419563983c2b0fe4d8e6d8dcc9fd2da57757a1d5f1a551039476",

@@ -1,0 +1,4 @@
+interface:
+  display_name: "双基线画面评审"
+  short_description: "使用相同镜头对照两套基准，检查水面、阴影、材质、曝光和动态稳定性"
+  default_prompt: "请使用 $lt-compare-render，按 LumenTrace 项目内规范完成双基线画面评审并记录证据和未测项。"

@@ -1,0 +1,4 @@
+interface:
+  display_name: "光影包构建与选项检查"
+  short_description: "检查三维度编译、发行摘要、设置入口、中文与英文及预设档位"
+  default_prompt: "请使用 $lt-verify-pack，按 LumenTrace 项目内规范完成光影包构建与选项检查并记录证据和未测项。"

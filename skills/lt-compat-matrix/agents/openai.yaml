@@ -1,0 +1,4 @@
+interface:
+  display_name: "兼容性与最小冲突复现"
+  short_description: "逐层启用模组和材质，隔离远景、动画、显示链与设置冲突并留证"
+  default_prompt: "请使用 $lt-compat-matrix，按 LumenTrace 项目内规范完成兼容性与最小冲突复现并记录证据和未测项。"

@@ -1,0 +1,4 @@
+interface:
+  display_name: "显存限额与帧时间测试"
+  short_description: "区分真实显存容量与软预算，按两档独立采集帧时间和持续输出证据"
+  default_prompt: "请使用 $lt-budget-gpu，按 LumenTrace 项目内规范完成显存限额与帧时间测试并记录证据和未测项。"

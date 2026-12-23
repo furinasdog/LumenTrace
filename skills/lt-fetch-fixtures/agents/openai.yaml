@@ -1,0 +1,4 @@
+interface:
+  display_name: "模组和资源包取证"
+  short_description: "核对官网来源、版本、依赖、许可与校验值，建立可复用的隔离测试夹具"
+  default_prompt: "请使用 $lt-fetch-fixtures，按 LumenTrace 项目内规范完成模组和资源包取证并记录证据和未测项。"

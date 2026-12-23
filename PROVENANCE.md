@@ -2,9 +2,9 @@
 
 The renderer introduced in 0.3.0 is a standalone Iris implementation. Its passes, block map, Voxy callbacks, voxel transport, water and post-processing do not apply patches to an upstream pack. Builds read files from the current checkout only. No third-party shader archives, reference captures, instance data or texture assets are distributed.
 
-The End sky adapts the LumenTrace project's own 0.2.17 orbital and black-hole math. The MIT notice for earlier contributions accompanies the source and the shader archive. The standalone distribution from 0.3.0 onward uses [GPL-3.0-only](LICENSE). The [early MIT notice](LICENSE.MIT) and third-party terms below remain applicable to their respective portions.
+The End sky adapts the LumenTrace project's own earlier orbital and black-hole math. The MIT notice for earlier contributions accompanies the source and the shader archive. The standalone distribution from 0.3.0 onward uses [GPL-3.0-only](LICENSE). The [early MIT notice](LICENSE.MIT) and third-party terms below remain applicable to their respective portions.
 
-The 0.2.17 history describes a separate overlay targeting Photon. The licensing of that historical version and its upstream dependencies is unchanged. IterationRP is used solely as a visual and benchmark reference outside this repository.
+IterationRP is used solely as a visual and benchmark reference outside this repository.
 
 Iris and Voxy names identify interfaces provided by the user's runtime. The rendering code uses a fitted filmic curve, a regular-grid DDA traversal, geometric optics approximations and procedural noise.
 
@@ -45,13 +45,12 @@ fit. No ACES reference implementation or images are packaged.
 
 Two earlier functions in shaders/lib/wet_lens.glsl resemble David Hoskins'
 [Hash without Sine](https://www.shadertoy.com/view/4djSRW). They were
-ltDropRandom in 0.3.4 and ltWetHash in 0.3.5 through 0.4.3. The introducing
-commits 3148d10 and 979a1ad do not establish their direct origin.
+ltDropRandom in 0.3.4 and ltWetHash in 0.3.5 through 0.4.3. The original
+changes do not establish their direct origin.
 [LICENSE.Hoskins](LICENSE.Hoskins) preserves the 2014 MIT notice for that
-function family as a precaution for these earlier versions. The notice was
-checked against the [archived attribution](https://github.com/sixthsurge/photon/blob/2a3d502c17d2e310412c717be47241f014cba7fc/shaders/include/utility/random.glsl#L96-L113)
-(blob ffbbb75cacc96e8719404ce362678e4dbb849359). It does not cover other
-parts of that repository.
+function family as a precaution for these earlier versions. The notice applies
+only to that function family. The original verification record is preserved
+in the source history at tag v0.4.4.
 
 Starting with 0.4.4, ltWetSite independently maps fixed-point lens coordinates
 to one integer and extracts three ten-bit values for droplet placement.

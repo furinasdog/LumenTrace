@@ -1,0 +1,4 @@
+interface:
+  display_name: "隐藏窗口客户端采集"
+  short_description: "在隔离实例中使用真实 GPU 启动 Minecraft，固定机位录帧、截图并正常退出"
+  default_prompt: "请使用 $lt-capture-client，按 LumenTrace 项目内规范完成隐藏窗口客户端采集并记录证据和未测项。"
