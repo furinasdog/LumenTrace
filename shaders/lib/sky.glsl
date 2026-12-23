@@ -11,7 +11,10 @@ const vec3 ltNightAir = vec3(0.0165, 0.0180, 0.0260);
 float ltNightExtinction(float range, float vertical, float day, float rain) {
     float path = max(0.0, range - 4.0);
     float column = path / (1.0 + 0.032 * path * max(0.0, vertical));
-    return (1.0 - day) * (1.0 - exp(-(0.0105 + 0.0085 * rain) * column));
+    // Scale the clear-air coefficient, not the final fog opacity. Long
+    // paths still converge to the horizon, and full rain keeps its visibility.
+    float density = mix(0.0105 * LT_NIGHT_FOG, 0.019, rain);
+    return (1.0 - day) * (1.0 - exp(-density * column));
 }
 
 const vec3 ltDayAir = vec3(0.30, 0.375, 0.49);
@@ -286,7 +289,8 @@ vec3 ltSky(vec3 dir, vec3 sun, float day, float rain) {
     float path=rain*day*exp2(-4.8*max(0.0,dir.y));
     vec3 sky = color*(1.0-cloud.a)+cloud.rgb+vec3(0.072,0.097,0.151)*path;
     float night = (1.0-day) * (1.0-smoothstep(0.0,0.73,dir.y));
-    return mix(sky,ltNightAir,night*(0.72+0.17*rain)*(1.0-smoothstep(-0.32,0.0,sun.y)));
+    float haze = mix(0.72 * LT_NIGHT_FOG, 0.89, rain);
+    return mix(sky, ltNightAir, night * haze * (1.0 - smoothstep(-0.32, 0.0, sun.y)));
 }
 
 #elif defined LT_END

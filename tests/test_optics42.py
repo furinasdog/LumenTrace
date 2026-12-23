@@ -1,4 +1,4 @@
-"""Conservation and support checks for the 0.4.2 shading paths."""
+"""Conservation and support checks for shared shading paths."""
 import math
 from pathlib import Path
 import re
@@ -68,14 +68,40 @@ class OpticsTests(unittest.TestCase):
             for fog in (0.0, 0.5, 1.0):
                 local = (1-w)*0.7*(1-fog) + (1-w)*0.018*fog
                 self.assertAlmostEqual((local + w*3.2) - local, w*3.2)
-        a, b = map(float, re.search(r"exp\(-\(([.\d]+) \+ ([.\d]+) \* rain\) \* column", sky).groups())
+        a, wet_density = self.night_limits("density")
+        self.assertIn("(1.0 - day) * (1.0 - exp(-density * column))", sky)
         for vertical in (0, 0.15, 1):
             paths = [d/(1+0.032*d*vertical) for d in (0, 4, 32, 96, 240)]
             dry = [1-math.exp(-a*p) for p in paths]
-            wet = [1-math.exp(-(a+b)*p) for p in paths]
+            wet = [1-math.exp(-wet_density*p) for p in paths]
             self.assertEqual(dry[0], 0.0)
             self.assertEqual(dry, sorted(dry))
             self.assertTrue(all(0 <= x <= y <= 1 for x, y in zip(dry, wet)))
+
+    def night_limits(self, name):
+        pattern = rf"float {name} = mix\(([\d.]+) \* LT_NIGHT_FOG, ([\d.]+), rain\)"
+        return tuple(map(float, re.search(pattern, shader("lib/sky")).groups()))
+
+    def test_night_fog_clear_air_and_weather_endpoints(self):
+        option = re.search(r"#define LT_NIGHT_FOG ([\d.]+) // \[(.+)\]", shader("lib/config"))
+        default = float(option[1])
+        settings = list(map(float, option[2].split()))
+        self.assertIn(default, settings)
+        self.assertEqual((min(settings), max(settings)), (0.0, 1.0))
+        props = (SHADERS / "shaders.properties").read_text(encoding="utf8")
+        for line in ("screen.SURFACES", "sliders"):
+            self.assertRegex(props, rf"(?m)^{re.escape(line)} = .*\bLT_NIGHT_FOG\b")
+        clear, rain = self.night_limits("density")
+        sky, storm = self.night_limits("haze")
+        self.assertEqual((clear, rain, sky, storm), (0.0105, 0.019, 0.72, 0.89))
+        self.assertIn("night * haze", shader("lib/sky"))
+        # A level, exposed bank should retain over 65% contrast at 96
+        # blocks, but still blend into the sky with increasing distance.
+        def contrast(distance):
+            return math.exp(-clear * default * max(0, distance - 4))
+        self.assertGreater(contrast(96), 0.65)
+        self.assertLess(contrast(256), 0.50)
+        self.assertLess(sky * default, 0.35)
 
     def test_metal_response_is_bounded_and_agrees_between_passes(self):
         for name in ("passes/resolve_fsh", "passes/light_fsh"):

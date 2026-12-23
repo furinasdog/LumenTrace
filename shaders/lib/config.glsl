@@ -3,6 +3,7 @@
 #define LT_GI_RAYS 2 // [0 2 4]
 #define LT_CLOUD_STEPS 6 // [3 4 6 8 10]
 #define LT_WATER_STEPS 12 // [0 6 12 18 24]
+#define LT_NIGHT_FOG 0.35 // [0.0 0.1 0.2 0.25 0.3 0.35 0.4 0.5 0.6 0.75 0.9 1.0]
 #define LT_INDIRECT 1.0 // [0.0 0.5 0.75 1.0 1.25 1.5]
 #define LT_DOF
 #define LT_APERTURE 1.0 // [0.35 0.5 0.75 1.0 1.25 1.5 2.0]
