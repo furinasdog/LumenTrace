@@ -282,11 +282,13 @@ vec3 ltWaterScatter(float day) {
     return vec3(0.0032, 0.046, 0.078) * (0.045 + day * (0.13 + 0.87 * openSky));
 }
 
-// Inside Snell's window, reproject the outgoing air ray. The apparent
-// displacement shrinks for objects close to the surface and near the edge
-// of the capture, where continuing the ray would sample outside the frame.
-vec3 ltAirThroughWater(vec2 uv, float z, vec3 view, vec3 incident, vec3 n, vec3 plane) {
-    vec3 air = refract(incident, n, 1.333);
+// Compress the normal component of the exit ray. At normal incidence
+// this matches the small-angle water/air ratio at full strength. Keeping
+// a positive component towards air avoids a singular horizon at the rim.
+vec3 ltAirThroughWater(vec2 uv, float z, vec3 view, vec3 incident, vec3 n, vec3 plane,
+                       float bend, vec3 sun, float day, float rain) {
+    float mu = clamp(-dot(incident, n), 0.0, 1.0);
+    vec3 air = normalize(incident + n * (bend * mu * (0.25 + 0.29 * (1.0 - mu * mu))));
     vec3 delta = ltWaterView(uv, z) - view;
     float distanceInAir = z < 1.0 ? max(dot(delta, incident), 0.0) : 1024.0;
     vec4 clip = gbufferProjection * vec4(view + distanceInAir * air, 1.0);
@@ -296,8 +298,18 @@ vec3 ltAirThroughWater(vec2 uv, float z, vec3 view, vec3 incident, vec3 n, vec3 
     vec2 span = mix(uv, 1.0 - uv, greaterThan(shift, vec2(0.0)));
     vec2 ratio = abs(shift) / max(span, vec2(0.0001));
     vec2 sampleUV = uv + shift / (1.0 + 2.65 * length(shift) + max(ratio.x, ratio.y));
-    float d = textureLod(depthtex1, sampleUV, 0.0).r;
-    if (d < 1.0 && dot(ltWaterView(sampleUV, d) - view, plane) >= 0.0) sampleUV = uv;
+    // Match the bilinear footprint of colortex8. A single depth test
+    // can miss a foreground texel and leave a dark, one-pixel outline.
+    vec4 depths = textureGather(depthtex1, sampleUV);
+    float d = min(min(depths.x, depths.y), min(depths.z, depths.w));
+    if (d < 1.0 && dot(ltWaterView(sampleUV, d) - view, plane) >= 0.0) {
+        // Native depth is the reliable sky signal in the translucent
+        // pass. The material attachment can contain a nonzero value
+        // even on clear sky. Keep the displaced direction behind a
+        // foreground hand so the sun cannot appear twice.
+        if (z >= 1.0) return ltSky(ltViewRay(sampleUV), sun, day, rain);
+        sampleUV = uv;
+    }
     return textureLod(colortex8, sampleUV, 0.0).rgb;
 }
 
@@ -351,7 +363,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         if (cover > 0.0) {
             vec2 film = ltWaveField((pos.xz + mod(cameraPosition.xz, 1024.0)) * (13.0 / 1024.0)
                                   + (frameTimeCounter / 3600.0) * vec2(-14.0, 9.0));
-            float edge = rd.y + 0.014 * film.x;
+            float edge = rd.y + 0.014 * LT_WAVES * film.x;
             airCover = cover * smoothstep(0.003, 0.061, edge);
             // Unshifted opaque colour is already occlusion tested by the
             // depth of this water fragment. Keep the original water depth.
@@ -386,7 +398,8 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     float windWidth = footprint * sqrt(max(0.055, incidence));
     vec2 slope = ltWaterSlope(pos.xz, windWidth, wet, capillary);
     float waveGain = underwater ? mix(0.37, 0.69, smoothstep(0.38, 0.73, incidence)) : 1.12;
-    slope *= plane.y * smoothstep(0.0, 0.069, incidence) * waveGain;
+    slope *= plane.y * smoothstep(0.0, 0.069, incidence) * waveGain * LT_WAVES;
+    capillary *= LT_WAVES;
     if (!underwater) slope *= 1.0 - 0.66 * smoothstep(0.16, 0.74, footprint);
     vec3 n = normalize(plane + vec3(slope.x, 0.0, slope.y));
     // Short ripples broaden the reflected scene. Keep refraction on
@@ -397,7 +410,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         // short waves separately from the large slopes used at depth.
         vec2 fine = ltWaveField((pos.xz + mod(cameraPosition.xz, 1024.0)) * (63.0 / 1024.0)
                               + (frameTimeCounter / 3600.0) * vec2(-37.0, 18.0));
-        float amount = 0.034 * skim * smoothstep(0.02, 0.16, incidence);
+        float amount = 0.034 * LT_WAVES * skim * smoothstep(0.02, 0.16, incidence);
         mirrorN = normalize(n + vec3(fine.x, 0.0, fine.y) * amount);
     } else if (!underwater) {
         // Retain wind breakup on shallow rays without bending the floor.
@@ -406,7 +419,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
             vec2 q = (pos.xz + mod(cameraPosition.xz, 1024.0)) * (1.0 / 1024.0);
             vec2 fine = ltWaveField(mat2(39.0, 17.0, -19.0, 46.0) * q
                       + (frameTimeCounter / 3600.0) * vec2(-48.0, -23.0) + 0.0024 * capillary);
-            ripples += fine * (0.018 * (1.0 - smoothstep(0.008, 0.079, windWidth)));
+            ripples += LT_WAVES * fine * (0.018 * (1.0 - smoothstep(0.008, 0.079, windWidth)));
         }
         ripples *= plane.y * smoothstep(0.0, 0.063, incidence);
         // A projected pixel covers many capillary facets near the
@@ -428,6 +441,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     float loss = 1.0 - mu;
     float proximity = ltSurfaceProximity(-clearance, plane.y);
     float fresnel = 0.0204 + 0.9796 * loss * loss * loss * loss * loss;
+    float airWeight = 0.0;
     if (!underwater) {
         // Average the grazing lobe over subpixel wave facets.
         fresnel += (1.0 - fresnel) * 0.24 * loss * loss;
@@ -437,10 +451,11 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         fresnel *= inversesqrt(1.0 + 7.4 * proximity * fresnel * fresnel);
         fresnel *= 0.62 + 0.38 * smoothstep(0.44, 0.88, loss);
     } else {
-        // Water to air. The outgoing cosine vanishes at the critical angle.
-        float cos2 = 1.0 - 1.777 * (1.0 - mu * mu);
-        float q = 1.0 - sqrt(max(cos2, 0.0));
-        fresnel = mix(1.0, 0.0204 + 0.9796 * q * q * q * q * q, smoothstep(0.0, 0.024, cos2));
+        // Blend a broad angular band of transmitting facets into the
+        // scattered water colour. The reflected share is independent of
+        // the window, so reducing it never turns the horizon into sky.
+        airWeight = smoothstep(0.035, 0.84, mu);
+        fresnel = LT_UNDER_REFLECT * (1.0 - airWeight) * (1.0 - 0.78 * skim);
     }
     vec4 ssr = vec4(0.0);
     float travel = 0.0;
@@ -532,17 +547,16 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
 #endif
     if (underwater) {
         vec3 mirror = mix(environment, ssr.rgb, ssr.a);
-        // Conserve the reflected energy in a broad scattered lobe near
-        // grazing angles. Never refract a ray beyond the critical angle.
-        float broad = 0.15 + 0.62 * skim + 0.21 * (1.0 - smoothstep(0.0, 0.24, incidence));
-        // Let the blurred rim dominate as the aperture opens so land
-        // and its inverted reflection cannot both be sharply visible.
-        broad += (1.0 - broad) * smoothstep(0.0, 0.34, airCover);
-        mirror = mix(mirror, ltWaterScatter(day), broad);
-        vec3 submerged = mirror;
-        if (fresnel < 0.9999) {
-            vec3 air = ltAirThroughWater(uv, opaqueDepth, view, incident, toView * n, planeView);
-            submerged = mix(air, mirror, fresnel);
+        vec3 water = ltWaterScatter(day);
+        vec3 submerged = water + fresnel * (mirror - water);
+        if (airWeight > 0.0 && airCover == 0.0) {
+            float bend = LT_UNDER_REFRACT * (1.0 - skim);
+            vec3 air = ltAirThroughWater(uv, opaqueDepth, view, incident, toView * n, planeView,
+                                         bend, sun, day, rain);
+            submerged += airWeight * (air - water);
+        } else {
+            // The aperture exposes the same sky without a second image.
+            submerged += airWeight * (exposed - water);
         }
         return mix(submerged, exposed, airCover);
     }
@@ -550,9 +564,9 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
     float path;
     vec3 floorPos;
     vec3 bottom = ltWaterBottom(uv, opaqueDepth, view, incident, planeView, toView * n, path, floorPos);
-    if (direct > 0.002 && path < 14.0 && footprint < 0.18) {
+    if (LT_CAUSTICS > 0.0 && direct > 0.002 && path < 14.0 && footprint < 0.18) {
         float caustic = ltFocus(floorPos.xz);
-        float strength = direct * smoothstep(0.04, 0.70, path)
+        float strength = LT_CAUSTICS * direct * smoothstep(0.04, 0.70, path)
                        * (1.0 - smoothstep(3.5, 14.0, path))
                        * (1.0 - smoothstep(0.024, 0.18, footprint));
         bottom *= 1.0 + strength * (0.28 * caustic - 0.055);

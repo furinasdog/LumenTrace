@@ -50,13 +50,13 @@ void main(){
     vec4 map=vec4(0.5,0.5,1.0,1.0);
     if(relief>0.0){
         map=textureGrad(normals,uv,du,dv);
-        if(distanceToEye<12.0 && lod<1.5 && map.a>0.0 && map.a<0.999){
+        if(LT_PARALLAX>0.0 && distanceToEye<12.0 && lod<1.5 && map.a>0.0 && map.a<0.999){
             vec3 view=transpose(basis)*(ltEye()-ltPos)/max(0.001,distanceToEye);
             float heightWeight=(1.0-smoothstep(4.0,12.0,distanceToEye))*(1.0-smoothstep(0.0,1.5,lod));
-            uv=ltHeightUV(ltTex,view,map,heightWeight,du,dv);
+            uv=ltHeightUV(ltTex,view,map,heightWeight*LT_PARALLAX,lod,du,dv);
             if(any(notEqual(uv,ltTex))){
                 vec4 shifted=textureGrad(gtexture,uv,du,dv);
-                if(shifted.a>=0.99){
+                if(shifted.a>=0.99 && ltSamePigment(texel.rgb,shifted.rgb)){
                     texel.rgb=shifted.rgb;
                     map=textureGrad(normals,uv,du,dv);
                 }else uv=ltTex;
@@ -65,6 +65,9 @@ void main(){
     }
     vec4 surface=textureGrad(specular,uv,du,dv);
     spec=surface.rg;
+    // Magnified atlas pixels need no extra low-pass tap. Retain the
+    // full distant filter where the footprint covers multiple texels.
+    ground*=smoothstep(0.0,1.0,lod);
     if(ground>0.0){
         vec4 coarse=textureLod(gtexture,uv,max(1.0,lod+0.78));
         float weight=0.43*ground*smoothstep(0.85,1.0,coarse.a);

@@ -89,7 +89,7 @@ class OpticsTests(unittest.TestCase):
         self.assertIn(default, settings)
         self.assertEqual((min(settings), max(settings)), (0.0, 1.0))
         props = (SHADERS / "shaders.properties").read_text(encoding="utf8")
-        for line in ("screen.SURFACES", "sliders"):
+        for line in ("screen.SKY", "sliders"):
             self.assertRegex(props, rf"(?m)^{re.escape(line)} = .*\bLT_NIGHT_FOG\b")
         clear, rain = self.night_limits("density")
         sky, storm = self.night_limits("haze")

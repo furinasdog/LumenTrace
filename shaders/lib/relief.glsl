@@ -17,13 +17,25 @@ mat3 ltSurfaceBasis(vec3 n,vec3 dx,vec3 dy,vec2 du,vec2 dv){
     return mat3(t,b,n);
 }
 
+// A cutout overlay keeps the original coverage. Avoid pulling a different
+// pigment from underneath it. Compare chromaticity so neutral ridges,
+// brushed highlights and dark grooves can still move with the height map.
+bool ltSamePigment(vec3 base,vec3 shifted){
+    float a=max(base.r,max(base.g,base.b));
+    float b=max(shifted.r,max(shifted.g,shifted.b));
+    vec3 delta=abs(base*b-shifted*a);
+    return max(delta.r,max(delta.g,delta.b))<=0.28*max(a*b,0.004);
+}
+
 // Two height evaluations, with an offset limit at grazing angles. Fade
 // inside each face before reaching its boundary, including cropped UVs.
 // A missing map or an opaque alpha of 1 has zero displacement.
-vec2 ltHeightUV(vec2 uv,vec3 view,vec4 map,float weight,vec2 du,vec2 dv){
+vec2 ltHeightUV(vec2 uv,vec3 view,vec4 map,float weight,float lod,vec2 du,vec2 dv){
     if(weight<=0.0 || map.a>=0.999 || map.a<=0.0 || view.z<=0.05)return uv;
     vec2 size=ltSprite.zw;
-    vec2 margin=size-abs(uv-ltSprite.xy)-0.5/vec2(textureSize(gtexture,0));
+    // The coarser of the two trilinear levels determines the safe inset.
+    float inset=0.5*exp2(ceil(max(lod,0.0)));
+    vec2 margin=size-abs(uv-ltSprite.xy)-inset/vec2(textureSize(gtexture,0));
     if(any(lessThanEqual(margin,vec2(0.0))))return uv;
     vec2 slope=-view.xy/max(view.z,0.42)*size*(0.105*weight);
     float depth=min(1.0-map.a,0.55);
@@ -41,8 +53,8 @@ void ltReliefNormal(mat3 basis,vec4 map,float smoothness,float weight,inout vec3
     float r2=dot(xy,xy);
     if(weight<=0.0 || r2>1.08)return;
     ao*=mix(1.0,map.b,0.83*weight);
-    if(r2<0.00005)return;
-    float gain=mix(0.28,0.78,smoothstep(0.36,0.72,smoothness))*weight;
+    if(r2<0.00005 || LT_NORMAL_STRENGTH<=0.0)return;
+    float gain=mix(0.28,0.78,smoothstep(0.36,0.72,smoothness))*weight*LT_NORMAL_STRENGTH;
     vec3 local=normalize(vec3(xy*gain,max(0.42,sqrt(max(0.0,1.0-r2)))));
     // colortex3 is half float. Integer pairs identify a geometric axis
     // for shadow bias without losing the fractional AO or the specular map.

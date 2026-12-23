@@ -108,12 +108,14 @@ def tasks(files, matrix):
     variants = {"default": {}}
     if matrix:
         variants.update(profile_options(files))
-        variants["minimal"] = {
-            "LT_GI_RAYS": "0", "LT_WATER_STEPS": "0", "LT_CLOUD_STEPS": "3",
-            "LT_POINT_LIGHTS": "0.0", "LT_CONTACT": "0.0", "LT_LAMP_HALO": "0.0",
-            "LT_LENS_DROPS": "0.0", "LT_LEAF_WIND": "0.0", "LT_GROUND_FILTER": "0.0",
-            "LT_DOF": False, "LT_TEMPORAL": False, "LT_REFLECT": False,
-        }
+        # Exercise the endpoints of all numeric controls, including
+        # non-zero lower bounds such as cloud height and penumbra width.
+        choices = re.findall(r"^#define (LT_\w+) [\d.]+ // \[([\d. ]+)\]",
+                             files[CONFIG].decode(), re.M)
+        variants["minimal"] = {key: values.split()[0] for key, values in choices}
+        variants["minimal"].update(LT_DOF=False, LT_TEMPORAL=False, LT_REFLECT=False)
+        variants["maximum"] = {key: values.split()[-1] for key, values in choices}
+        variants["maximum"]["LT_BLOCK_SHADOWS"] = True
     for variant, options in variants.items():
         configured = configure(files, options)
         for world in build.DIMS:
@@ -152,7 +154,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", default="glslangValidator")
     parser.add_argument("--matrix", action="store_true",
-                        help="Also link every pack profile and a minimal configuration")
+                        help="Also link every profile and numeric control endpoints")
     parser.add_argument("--jobs", type=int, default=min(6, os.cpu_count() or 1))
     args = parser.parse_args()
     compiler = shutil.which(args.compiler)

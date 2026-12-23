@@ -20,7 +20,7 @@ float ltNightExtinction(float range, float vertical, float day, float rain) {
 const vec3 ltDayAir = vec3(0.30, 0.375, 0.49);
 float ltDryExtinction(float range, float day, float rain) {
     float path = max(0.0, range - 12.0);
-    return 0.32 * day * (1.0 - rain) * (1.0 - exp(-0.00125 * path));
+    return 0.32 * day * (1.0 - rain) * (1.0 - exp(-0.00125 * LT_DAY_FOG * path));
 }
 
 float ltSkyNoise(vec2 p) {
@@ -94,15 +94,15 @@ vec2 ltSkyWind() {
 
 vec3 ltSkyFast(vec3 dir, vec3 sun, float day, float rain) {
     vec3 air = ltSkyAir(dir, sun, day, rain);
-    if (dir.y <= 0.01) return air;
-    float base = mix(222.0, 164.0, rain) - cameraPosition.y;
+    if (dir.y <= 0.01 || LT_CLOUD_COVER <= 0.0) return air;
+    float base = mix(222.0, 164.0, rain) + (LT_CLOUD_HEIGHT - 222.0) - cameraPosition.y;
     float top = base + mix(48.0, 85.0, rain);
     if (top <= 0.0) return air;
     float h = mix(max(0.0, base), top, 1.0 / 2.24);
     float curvature = 0.00039 * smoothstep(0.0, 64.0, base);
     float distanceToCloud = 2.0 * h / (dir.y + sqrt(dir.y * dir.y + 2.0 * curvature * h));
     vec2 p = (cameraPosition.xz + dir.xz * distanceToCloud) / 74.0 + ltSkyWind();
-    float weather = ltSkyNoise(p);
+    float weather = ltSkyNoise(p) + 0.32 * (LT_CLOUD_COVER - 1.0);
     float clearDay = smoothstep(0.0, 0.41, sun.y) * (1.0 - smoothstep(0.0, 0.92, rain));
     vec3 diffuseSky = air;
     if (clearDay < 1.0) {
@@ -153,8 +153,9 @@ float ltCloudErosion(vec3 p, float detail) {
 // A shallow volumetric cloud bank. Low frequencies determine coverage,
 // wind shears the finer curls at the tops and the sun samples a displaced
 // weather column. No stochastic jitter, history or secondary ray march.
-vec4 ltSkyClouds(vec3 d, vec3 sun, float day, float rain) {
-    float base = mix(222.0, 164.0, rain);
+vec4 ltSkyClouds(vec3 d, vec3 sun, float day, float rain, float maxDistance) {
+    if (LT_CLOUD_COVER <= 0.0) return vec4(0.0);
+    float base = mix(222.0, 164.0, rain) + (LT_CLOUD_HEIGHT - 222.0);
     float thickness = mix(48.0, 85.0, rain);
     // Give distant cloud banks a finite skyline. Curvature compresses the
     // path across a shallow ray so individual samples never form long strips.
@@ -164,7 +165,7 @@ vec4 ltSkyClouds(vec3 d, vec3 sun, float day, float rain) {
     float vertical = abs(d.y);
     if (d.y <= 0.0 && bottomHeight > 0.0) return vec4(0.0);
     if (d.y >= 0.0 && topHeight < 0.0) return vec4(0.0);
-    float travel = max(vertical, 0.003) * (d.y < 0.0 ? -1.0 : 1.0);
+    float travel = max(vertical, 0.00001) * (d.y < 0.0 ? -1.0 : 1.0);
     float bottom = bottomHeight / travel;
     float top = topHeight / travel;
     if (curvature > 0.0) {
@@ -172,7 +173,12 @@ vec4 ltSkyClouds(vec3 d, vec3 sun, float day, float rain) {
         top = 2.0 * topHeight / (d.y + sqrt(d.y * d.y + 2.0 * curvature * topHeight));
     }
     float enter = max(0.0, min(bottom, top));
-    float exitDist = min(max(bottom, top), 3000.0);
+    // Inside the cloud deck a grazing ray has no useful far plane.
+    // Limit its integration interval to the local weather field. Clip
+    // the segment to the visible surface when it crosses terrain.
+    float localDeck = 1.0 - smoothstep(0.0, 80.0, max(bottomHeight, -topHeight));
+    float spanLimit = mix(3000.0, 156.0, localDeck);
+    float exitDist = min(min(max(bottom, top), maxDistance), enter + spanLimit);
     if (exitDist <= enter) return vec4(0.0);
 
     float span = (exitDist - enter) / float(LT_CLOUD_STEPS);
@@ -208,7 +214,7 @@ vec4 ltSkyClouds(vec3 d, vec3 sun, float day, float rain) {
         float h = clamp((pos.y - base) / thickness, 0.0, 1.0);
         if (h <= 0.0 || h >= 1.0) continue; // Zero shell density.
         vec2 p = pos.xz / 74.0 + wind;
-        float weather = ltSkyNoise(p);
+        float weather = ltSkyNoise(p) + 0.32 * (LT_CLOUD_COVER - 1.0);
         // Tall, rounded towers grow from wet columns. A single sloped base
         // connects neighbouring lobes without flattening the cloud tops.
         float tower = smoothstep(0.42, 0.94, weather + 0.42 * rain);
@@ -282,10 +288,10 @@ vec3 ltSky(vec3 dir, vec3 sun, float day, float rain) {
         vec2 p = (travel * dir.xz + cameraPosition.xz) / 196.0;
         p = mat2(0.96, -0.42, 0.39, 1.53) * p + ltSkyWind();
         float streak = 0.60 * ltSkyNoise(p) + 0.27 * ltSkyNoise(p * 3.0) + 0.13 * ltSkyNoise(p * 9.0);
-        float high = smoothstep(0.57, 0.88, streak) * smoothstep(0.05, 0.23, dir.y);
+        float high = min(LT_CLOUD_COVER, 1.0) * smoothstep(0.57, 0.88, streak) * smoothstep(0.05, 0.23, dir.y);
         color = mix(color, vec3(1.1, 1.16, 1.26), high * 0.125 * day * (1.0 - rain) * smoothstep(0.0, 35.0, height));
     }
-    vec4 cloud = ltSkyClouds(dir, sun, day, rain);
+    vec4 cloud = ltSkyClouds(dir, sun, day, rain, 3000.0);
     // Forward scatter from the long, humid path below the cloud base.
     float path=rain*day*exp2(-4.8*max(0.0,dir.y));
     vec3 sky = color*(1.0-cloud.a)+cloud.rgb+vec3(0.072,0.097,0.151)*path;

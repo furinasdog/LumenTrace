@@ -69,22 +69,23 @@ float ltVisible(vec3 pos,vec3 n,float access) {
     if(useMap<=0.0)return distant;
     vec3 s=ltWarp(q)*0.5+0.5;
     s.z-=0.000043+0.000033*(1.0-lightDot);
-    // Avoid a hard four-sample pattern on oblique leaf shadows. Keep
-    // the outer taps separated, then integrate the centre at boundaries.
-    vec2 h=vec2(1.36,0.58)/float(shadowMapResolution);
-    float a=texture(shadowtex0,s+vec3(h.xy,0.0));
-    a+=texture(shadowtex0,s-vec3(h.xy,0.0));
-    a+=texture(shadowtex0,s+vec3(-h.y,h.x,0.0));
-    a+=texture(shadowtex0,s+vec3(h.y,-h.x,0.0));
-    a*=0.25;
-    if(a>0.0 && a<1.0){
-        vec2 k=vec2(h.x-h.y,h.x+h.y)*0.35;
-        float inner=texture(shadowtex0,s+vec3(k,0.0));
-        inner+=texture(shadowtex0,s-vec3(k,0.0));
-        inner+=texture(shadowtex0,s+vec3(-k.y,k.x,0.0));
-        inner+=texture(shadowtex0,s+vec3(k.y,-k.x,0.0));
-        a=mix(a,0.25*inner,0.48);
-    }
+    // Interpolate two overlapping three-texel kernels on each axis.
+    // The four pair centres below integrate their 4x4 tensor product
+    // with hardware PCF. The kernel translates continuously even when
+    // its anchor changes texels. No binary inner/outer tap selection.
+    float resolution=float(shadowMapResolution);
+    vec2 grid=s.xy*resolution-0.5;
+    vec2 f=fract(grid);
+    vec2 anchor=floor(grid)+0.5;
+    float side=0.25*LT_PENUMBRA;
+    vec2 right=side+(1.0-2.0*side)*f;
+    vec2 first=(anchor-side*(1.0-f)/(1.0-right))/resolution;
+    vec2 last=(anchor+1.0+side*f/right)/resolution;
+    float lower=mix(texture(shadowtex0,vec3(first,s.z)),
+                    texture(shadowtex0,vec3(last.x,first.y,s.z)),right.x);
+    float upper=mix(texture(shadowtex0,vec3(first.x,last.y,s.z)),
+                    texture(shadowtex0,vec3(last,s.z)),right.x);
+    float a=mix(lower,upper,right.y);
 #ifdef LT_DEFERRED1
     if(a>0.0 && lightDot>0.0)a*=ltContactVisibility(pos,n,light);
 #endif

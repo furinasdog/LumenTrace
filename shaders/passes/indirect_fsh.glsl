@@ -6,19 +6,34 @@ uniform sampler2D colortex2,colortex3,colortex7,colortex10;
 const bool colortex7Clear = false;
 const bool colortex10Clear = false;
 #include "/lib/probes.glsl"
-/* RENDERTARGETS: 7,10 */
+#include "/lib/held.glsl"
+const int R8 = 33321;
+const int colortex12Format = R8;
+/* RENDERTARGETS: 7,10,12 */
+layout(location=2) out float lampBlock;
 layout(location=1) out vec4 guide;
 layout(location=0) out vec4 indirect;
 void main(){
     ivec2 pixel=ivec2(gl_FragCoord.xy)*2;
     vec4 meta=texelFetch(colortex3,pixel,0);
     float range=meta.x;
+    lampBlock=0.0;
     indirect=vec4(0.0);
     guide=vec4(0.0);
     if(range<=0.0||range>66.0||meta.w<0.0)return;
     vec4 data=texelFetch(colortex2,pixel,0);
     vec3 n=ltNormal(data.rg);
     vec3 p=ltEye()+ltViewRay((vec2(pixel)+0.5)/vec2(viewWidth,viewHeight))*range;
+    // Trace once per probe, before any history shortcut. Reuse the
+    // normal/depth weights for the penumbra, never its previous pose.
+    float held=ltHeldIntensity();
+    if(held>0.0 && LT_HELD_SHADOW>0.0 && LT_HELD_LIGHT>0.0 && range<7.5){
+        vec3 delta=ltLampPosition(held)-p;
+        float r=max(length(delta),0.001);
+        vec3 plane=ltBiasNormal(n,floor(meta.y*0.5));
+        if(dot(delta,plane)>0.0)
+            lampBlock=1.0-ltHeldVisibility(p,plane,delta/r,r);
+    }
     vec2 savedHorizon=vec2(0.0);
     vec4 savedFlux=vec4(0.0);
 #ifdef LT_TEMPORAL

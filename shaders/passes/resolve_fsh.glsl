@@ -93,6 +93,23 @@ void main(){
         float front=texelFetch(depthtex0,xy,0).r;
         if(front<1.0)d=length(ltWaterView(ltUV,front)-ltViewOffset());
     }
+#ifdef LT_OVERWORLD
+    // The sky pass ends at opaque silhouettes. Continue the same bank
+    // over visible land and water only when the segment meets the deck.
+    // Treat the hand as foreground, even on a flight through the cloud.
+    float cloudRain=ltRain();
+    float baseHeight=LT_CLOUD_HEIGHT-58.0*cloudRain;
+    float topHeight=baseHeight+mix(48.0,85.0,cloudRain);
+    float endHeight=cameraPosition.y+view.y*d;
+    if(LT_CLOUD_COVER>0.0 && isEyeInWater==0 && d>1.0 &&
+       max(cameraPosition.y,endHeight)>baseHeight && min(cameraPosition.y,endHeight)<topHeight &&
+       int(texelFetch(colortex1,xy,0).a*255.0+0.5)!=21){
+        vec3 sun=ltSolar();
+        vec4 cloud=ltSkyClouds(view,sun,ltDay(sun),cloudRain,d);
+        rgb=rgb*(1.0-cloud.a)+cloud.rgb;
+        lightSeed.rgb*=1.0-cloud.a;
+    }
+#endif
     // Form the current sample in the same medium as the history. Applying
     // absorption after accumulation would attenuate old frames repeatedly.
     vec3 transmission=vec3(1.0), scatter=vec3(0.0);

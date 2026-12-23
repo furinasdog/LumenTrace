@@ -20,6 +20,19 @@
 #define LT_LAMP_HALO 1.0 // [0.0 0.5 0.75 1.0 1.25 1.5]
 #define LT_LEAF_WIND 1.0 // [0.0 0.5 0.75 1.0 1.25 1.5]
 #define LT_GROUND_FILTER 1.0 // [0.0 0.5 0.75 1.0 1.25 1.5]
+#define LT_NORMAL_STRENGTH 1.0 // [0.0 0.25 0.5 0.75 1.0 1.25 1.5]
+#define LT_PARALLAX 1.0 // [0.0 0.25 0.5 0.75 1.0 1.25 1.5]
+#define LT_UNDER_REFLECT 0.35 // [0.0 0.1 0.2 0.35 0.5 0.65 0.8 1.0]
+#define LT_UNDER_REFRACT 0.65 // [0.0 0.1 0.2 0.35 0.5 0.65 0.8 1.0]
+#define LT_WAVES 1.0 // [0.0 0.25 0.5 0.75 1.0 1.25 1.5]
+#define LT_CAUSTICS 1.0 // [0.0 0.25 0.5 0.75 1.0 1.25 1.5]
+#define LT_PENUMBRA 1.0 // [0.5 0.7 0.85 1.0 1.15 1.3 1.5]
+#define LT_HELD_LIGHT 1.0 // [0.0 0.25 0.5 0.75 1.0 1.25 1.5]
+#define LT_HELD_SHADOW 0.75 // [0.0 0.25 0.5 0.75 1.0]
+#define LT_CLOUD_COVER 1.0 // [0.0 0.25 0.5 0.75 1.0 1.25 1.5]
+#define LT_CLOUD_HEIGHT 222.0 // [160.0 180.0 200.0 222.0 240.0 260.0 280.0 300.0]
+#define LT_DAY_FOG 1.0 // [0.0 0.25 0.5 0.75 1.0 1.25 1.5]
+#define LT_LEAF_LIGHT 1.0 // [0.0 0.25 0.5 0.75 1.0 1.25 1.5]
 //#define LT_BLOCK_SHADOWS
 #define LT_REFLECT
 #define LT_TEMPORAL

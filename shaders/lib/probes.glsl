@@ -14,19 +14,17 @@ float ltScreenProbe(ivec2 pixel, vec3 p, vec3 n, float range, float day,
     vec3 viewN=mat3(gbufferModelView)*n;
     float px=min(1.0/(z*texel.y),400.0);
     float bias=0.0016+0.00085*range;
-    // Use the same directions on adjacent tiles. Orbit around the probe
-    // over eight frames instead of baking a checkerboard into flat walls.
+    // Adjacent frames share most of the same angular support. Use a
+    // smooth orbit so disocclusion never reveals a random probe phase.
+    float angle=0.0;
 #ifdef LT_TEMPORAL
-    int index=((frameCounter>>1)+3*(frameCounter&1))&7;
-#else
-    const int index=0;
+    angle=0.5235988*sin(frameTimeCounter*2.0943951);
 #endif
-    float angle=float(index)*0.1308997;
     vec2 dir=vec2(cos(angle),sin(angle));
     float occ=0.0;
     for(int i=0;i<6;i++){
         float horizon=0.0;
-        float scale=0.83+0.12*float((i+index)%4);
+        float scale=1.0+0.12*dir.x*dir.y;
         for(int j=0;j<3;j++){
             float span=j==0?0.059:(j==1?0.215:0.63);
             ivec2 delta=ivec2(round(dir*max(2.0,scale*span*px)));
@@ -41,6 +39,10 @@ float ltScreenProbe(ivec2 pixel, vec3 p, vec3 n, float range, float day,
             float signal=clamp((dot(v,viewN)-bias)*inv-0.042,0.0,1.0);
             float visibility=signal*(1.0-smoothstep(0.04,1.29,d2));
             if(visibility<=horizon)continue;
+            // The hand has its own projection. Its depth must never
+            // darken a wall as the player swings a tool or turns.
+            vec4 surface=texelFetch(colortex1,tap,0);
+            if(int(surface.a*255.0+0.5)==21)continue;
             // Replace part of the missed near field with actual visible
             // material colour. Only newly covered solid angle contributes.
             if(visibility>0.065 && LT_INDIRECT>0.0){
@@ -48,7 +50,7 @@ float ltScreenProbe(ivec2 pixel, vec3 p, vec3 n, float range, float day,
                 vec3 worldNormal=ltNormal(lm.xy);
                 vec3 other=mat3(gbufferModelView)*worldNormal;
                 float facing=max(dot(-v*inv,other),0.0);
-                vec3 texelColor=texelFetch(colortex1,tap,0).rgb;
+                vec3 texelColor=surface.rgb;
                 // Gather diffuse illumination alone. The voxel cache
                 // already traces the directional term at its hit point.
                 vec3 source=ltAmbientField(worldNormal.y,lm.w,day,ltRain());

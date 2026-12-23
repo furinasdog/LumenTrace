@@ -6,7 +6,8 @@
 #endif
 #include "/lib/vox/trace.glsl"
 uniform sampler2D colortex1,colortex2,colortex3,colortex7,colortex10;
-uniform int heldBlockLightValue,heldBlockLightValue2;
+#include "/lib/held.glsl"
+uniform sampler2D colortex12;
 in vec2 ltUV;
 /* RENDERTARGETS: 8 */
 layout(location=0) out vec4 color;
@@ -14,7 +15,8 @@ layout(location=0) out vec4 color;
 // A quadratic B-spline covers three probes on each axis. Weights sum to
 // unity on a continuous surface. Remove incompatible normals and depths
 // before normalisation to protect silhouettes and thin geometry.
-vec4 ltGather(ivec2 pixel,float range,vec3 normal,out float share){
+vec4 ltGather(ivec2 pixel,float range,vec3 normal,out float share,out float blocked){
+    blocked=0.0;
     share=0.0;
     if(range>=66.0)return vec4(0.0);
     // Pixel centres alternate between probe centres and half-steps.
@@ -38,9 +40,12 @@ vec4 ltGather(ivec2 pixel,float range,vec3 normal,out float share){
         float weight=spatial*agreement*float(guide.a>0.0)/(1.0+dz*dz);
         accum+=vec4(tap.rgb,guide.b)*weight;
         share+=tap.a*weight;
+        if(LT_HELD_SHADOW>0.0 && LT_HELD_LIGHT>0.0 && ltHeldIntensity()>0.0 && range<7.5)
+            blocked+=texelFetch(colortex12,addr,0).r*weight;
         total+=weight;
     }
     share/=max(0.018,total);
+    blocked/=max(0.018,total);
     return accum/max(0.018,total);
 }
 float ltFixture(int id,vec3 texel,vec2 pbr){
@@ -78,6 +83,20 @@ float ltLodSun(vec3 p,vec3 n,vec3 light,float range){
     return 1.0-0.78*occlusion;
 }
 #endif
+float ltHandheld(vec3 p,vec3 n,float range,int id,float blocked){
+    float held=ltHeldIntensity();
+    if(held<=0.0 || LT_HELD_LIGHT<=0.0)return 0.0;
+    float power=0.47*LT_HELD_LIGHT*held;
+    if(id==21 || range>=9.0)return power/(1.0+0.38*range*range);
+    vec3 delta=ltLampPosition(held)-p;
+    float r=max(length(delta),0.001);
+    vec3 dir=delta/r;
+    float cosine=ltSat(dot(n,dir));
+    float falloff=power/(1.0+0.38*r*r);
+    float diffuse=0.51+0.63*cosine*(1.0-blocked);
+    return mix(falloff*diffuse,power/(1.0+0.38*range*range),smoothstep(6.0,9.0,range));
+}
+
 void main(){
     vec3 sun=ltSolar(), ray=ltViewRay(ltUV);
     float day=ltDay(sun), rain=ltRain();
@@ -123,7 +142,7 @@ void main(){
         float side=dot(n,l);
         float forward=ltSat(dot(ray,l));
         float rim=forward*forward*forward*forward;
-        throughLeaf=(0.22+0.78*max(-side,0.0))*(0.20+1.10*rim)*smoothstep(0.13,0.91,sky);
+        throughLeaf=LT_LEAF_LIGHT*(0.22+0.78*max(-side,0.0))*(0.20+1.10*rim)*smoothstep(0.13,0.91,sky);
         nl=0.105+0.74*nl+throughLeaf;
         if(side<0.0)biasNormal=-n;
     }
@@ -170,17 +189,18 @@ void main(){
     // A sheltered lamp has a continuous pool in either weather. Its energy
     // never returns to night level as the last solar shadows disappear.
     float daylight=day*smoothstep(0.06,0.53,sky);
-    float held=float(max(heldBlockLightValue,heldBlockLightValue2))/15.0;
     float pool=block*block*block*block;
     float nearLamp=pool*pool;
     float share=0.0;
-    vec4 gathered=lod?vec4(0.0):ltGather(pixel,range,n,share);
+    float blocked=0.0;
+    vec4 gathered=lod?vec4(0.0):ltGather(pixel,range,n,share,blocked);
     // Only subtract energy represented by visible local sources. Held light
     // and extended emitters still need their own contribution.
-    float carry=0.47*held/(1.0+0.38*range*range);
+    float carry=ltHandheld(p,n,range,id,blocked);
     vec3 lamp=ltLampField(block,share)*(1.0-0.42*daylight);
     lamp*=1.0-0.44*rain*daylight*(1.0-0.56*nearLamp);
-    vec3 local=(lamp+vec3(1.0,0.56,0.27)*carry)*(0.84+0.16*n.y);
+    vec3 local=lamp*(0.84+0.16*n.y);
+    vec3 carried=vec3(1.0,0.56,0.27)*carry*(0.84+0.16*n.y);
     vec3 indirect=gathered.rgb;
     bool grassTop=id==4 && n.y>0.5;
     bool receiver=!plant && !grassTop && id!=21 && !lod;
@@ -189,6 +209,7 @@ void main(){
     float contact=receiver ? exp2(-4.25*LT_CONTACT*gathered.a):1.0;
     float aperture=rain*day*smoothstep(0.18,0.64,sky)*(1.0-smoothstep(0.75,0.99,sky));
     local*=mix(1.0,LT_RAIN_LIGHT,aperture);
+    carried*=mix(1.0,LT_RAIN_LIGHT,aperture);
 #ifdef LT_OVERWORLD
     // A lightmap describes potential exposure, not direction. Under a roof
     // the remaining cool hemisphere and a lamp must not replace the sun.
@@ -244,7 +265,7 @@ void main(){
         float elevation=smoothstep(0.02,0.69,sun.y);
         float path=exp2(-8.2*(1.0-sky)/max(0.28,sun.y));
         float facing=0.24+0.76*max(0.0,-dot(n,l));
-        float scatter=path*(0.045+1.53*mu*mu*mu*facing)*apertureLeaf*elevation;
+        float scatter=LT_LEAF_LIGHT*path*(0.045+1.53*mu*mu*mu*facing)*apertureLeaf*elevation;
         ambient+=key*vec3(1.0,0.81,0.57)*(scatter*leafSun*(1.0-visibility));
         key*=vec3(1.0,0.975,0.88)*(1.0+0.50*throughLeaf);
     }
@@ -253,6 +274,7 @@ void main(){
     // independently shadow-tested point lights to survive in shade.
     float exterior=day*(1.0-rain)*smoothstep(0.72,0.99,sky);
     local*=1.0-0.63*exterior*(1.0-0.63*nearLamp);
+    carried*=1.0-0.63*exterior*(1.0-0.63*nearLamp);
     indirect*=1.0-0.32*openShade*(1.0-share);
 #endif
 #ifdef LT_OVERWORLD
@@ -269,7 +291,7 @@ void main(){
             float strength=smoothstep(0.02,1.0,column)*(1.0-smoothstep(5.0,14.0,column))
                           *(1.0-smoothstep(19.0,42.0,range));
             vec2 focus=p.xz+vec2(0.61,0.35)*(1.0-abs(n.y))*(cameraPosition.y+p.y);
-            key*=1.0+strength*(0.52*ltFocus(focus)-0.17);
+            key*=1.0+LT_CAUSTICS*strength*(0.52*ltFocus(focus)-0.17);
         }
     }
 #endif
@@ -277,7 +299,9 @@ void main(){
     // Screen probes already account for covered solid angle. Traced
     // point lights also have their own blocker ray. Occlude the
     // unresolved diffuse field, not the directional beam a second time.
-    vec3 diffuse=(ambient+local)*apertureAO
+    // The directional part of a carried lamp already has visibility.
+    // Only its diffuse fill receives screen-space contact occlusion.
+    vec3 diffuse=(ambient+local)*apertureAO+carried*mix(ao,apertureAO,0.32)
                 +indirect*mix(0.64+0.36*apertureAO,1.0,share);
     vec3 irradiance=diffuse+key*direct;
     vec3 rgb=a*irradiance;
