@@ -155,17 +155,13 @@ vec4 ltVoxelReflection(vec3 pos, vec3 normal, vec3 reflectedDir,
     vec3 hit=origin+reflectedDir*t;
     uint kind=(word>>24u)&31u;
     if(ltPointEmitter(kind)){
-        // A voxel bounds a light, but that whole cube is not a luminous
-        // surface. Intersect the reflected lobe with a finite emitter. As
-        // roughness broadens the lobe, its integrated energy stays bounded.
-        vec3 toLight=floor(hit-0.004*face)+ltPointOffset(kind)-origin;
-        float along=dot(toLight,reflectedDir);
-        vec3 miss=toLight-reflectedDir*along;
-        float r2=dot(miss,miss);
-        float variance=0.036+0.19*cone*cone;
-        float kernel=exp(-0.5*r2/variance)*(0.036/variance);
-        float support=1.0-smoothstep(0.052,0.155,r2);
-        return vec4(1.55*ltEmitterTint(kind),weight*kernel*support);
+        // Off-screen fallback uses the intersected face and captured
+        // albedo. A point-light kernel would draw a dot on every mirror.
+        vec3 edge=abs(fract(hit)-0.5)*(1.0-abs(face));
+        float rim=max(edge.x,max(edge.y,edge.z));
+        float support=1.0-smoothstep(max(0.08,0.45-0.21*cone),0.50,rim);
+        vec3 source=mix(ltEmitterTint(kind),ltVoxAlbedo(word),0.55);
+        return vec4(source,weight*support/(1.0+cone*cone));
     }
     vec3 skyHit=ltVoxFallback(word,face,sun,day,rain,1.0);
     vec3 rgb=ltSurfaceReturn(hit,face,skyHit,cone*2.0);

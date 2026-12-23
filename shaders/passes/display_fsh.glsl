@@ -54,7 +54,9 @@ void main(){
             // sharper term tracks small, high-contrast openings.
             float view=0.82*gap+0.18*area;
             float mu=ltSat(dot(ray,sun));
-            float glare=LT_GLOW*adapted*up*(1.0-ltRain())*view;
+            // Constrain lens glare to the immediate perimeter of a bright
+            // gap. Atmospheric scatter is integrated along the view ray.
+            float glare=LT_GLOW*adapted*up*(1.0-ltRain())*view*(0.38+0.36*gap);
             rgb+=vec3(1.0,0.79,0.53)*glare*(0.22+0.55*mu*mu);
         }
     }

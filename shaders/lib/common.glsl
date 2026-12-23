@@ -90,6 +90,16 @@ vec2 ltPackNormal(vec3 n){
     vec2 v=n.z<0.0 ? (1.0-abs(n.yx))*mix(vec2(-1),vec2(1),greaterThanEqual(n.xy,vec2(0))) : n.xy;
     return v*0.5+0.5;
 }
+// Bias rays against the geometric axis packed with material AO.
+vec3 ltBiasNormal(vec3 n,float axisCode){
+    vec3 biasNormal=n;
+    if(axisCode>0.5 && axisCode<3.5){
+        int k=int(axisCode)-1;
+        biasNormal=vec3(0.0);
+        biasNormal[k]=sign(n[k]);
+    }
+    return biasNormal;
+}
 vec3 ltNormal(vec2 enc){
     vec2 v=2.0*enc-1.0;
     vec3 n=vec3(v,1.0-abs(v.x)-abs(v.y));

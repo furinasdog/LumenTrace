@@ -39,8 +39,10 @@ vec4 ltGather(vec2 uv,float range,vec3 normal,out float share){
     return accum/max(0.018,total);
 }
 float ltFixture(int id,vec3 texel,vec2 pbr){
-    if(id==8||pbr.y>0.9)return 1.0;
-    if(id!=7 || pbr.y>0.0)return 0.0;
+    // LabPBR reserves green codes 230..255 for conductors.
+    // Use native material hints only when no specular data is supplied.
+    if(pbr.y*255.0>229.5 || (id==8 && pbr==vec2(0.0)))return 1.0;
+    if(id!=7 || pbr!=vec2(0.0))return 0.0;
     // The native chest atlas bakes bright hardware and wood in one texture.
     // Only neutral texels above the dark band should behave as conductors.
     float hi=max(texel.r,max(texel.g,texel.b));
@@ -92,7 +94,8 @@ void main(){
     float up=max(n.y,0.0);
     float env=sky*sky;
     bool plant=id==2||id==3;
-    float ao=m.y;
+    float axisCode=floor(m.y*0.5);
+    float ao=m.y-2.0*axisCode;
     vec3 a=pow(max(base.rgb,vec3(0.0)),vec3(2.16));
     // Animated flame quads encode the radiance of the flame itself.
     // Keep their transparent edges independent of the sun and face normal.
@@ -107,7 +110,7 @@ void main(){
     vec3 l=ltKeyAxis(sun);
     float nl=max(dot(l,n),0.0);
     if(id==2)nl=mix(nl,0.44+0.42*abs(dot(l,n)),0.84);
-    vec3 biasNormal=n;
+    vec3 biasNormal=ltBiasNormal(n,axisCode);
     float throughLeaf=0.0;
     if(id==3){
         // The two sides of a leaf do not have the same BRDF. Keep the
@@ -282,25 +285,32 @@ void main(){
     if(id==3)toe*=0.29;
     float high=max(0.0,max(rgb.r,max(rgb.g,rgb.b))-0.48);
     rgb*=(1.0+1.02*toe)/(1.0+0.32*day*sunlight*high);
-    // Light passing through a canopy is strongest around bright holes.
-    // Weight the solar direction and attenuation, not the material hue.
-    float forwardLight=ltSat(dot(ray,sun));
-    float shafts=forwardLight*forwardLight;
-    shafts*=shafts;
-    shafts*=shafts;
-    float airDepth=1.0-exp(-0.028*range);
-    // Longer paths in low sunlight take on the colour of the solar halo.
-    float hazePath=(1.0-smoothstep(0.07,0.48,sun.y))*shafts*fill;
-    rgb=mix(rgb,vec3(0.82,0.57,0.31),0.24*hazePath*(1.0-exp(-0.014*range)));
-    rgb+=vec3(0.178,0.139,0.084)*airDepth*shafts*fill*smoothstep(0.1,0.71,sky);
-    // Low optical thickness at long distances separates shaded slopes
-    // from caves. Keep nearby grass and closed rooms on their own curve.
-    float distant=smoothstep(32.0,180.0,range);
-    rgb+=vec3(0.012,0.017,0.024)*day*distant*(1.0-rain)*smoothstep(0.10,0.68,sky);
+    // Integrate only air illuminated along this ray. Limit the shadow
+    // queries to the forward lobe and near field where occlusion varies.
+    float phase=pow(ltSat(dot(ray,sun)),10.0);
+    if(isEyeInWater==0 && phase*day*(1.0-rain)>0.02 && range>1.0 && id!=21){
+        float path=min(range,54.0);
+        vec3 start=(shadowProjection*shadowModelView*vec4(ltEye(),1.0)).xyz;
+        vec3 span=(shadowProjection*shadowModelView*vec4(ray*path,0.0)).xyz;
+        float beam=0.0;
+        for(int i=0;i<4;++i){
+            vec3 q=start+span*((float(i)+0.5)*0.25);
+            vec3 uv=ltWarp(q)*0.5+0.5;
+            float cover=1.0-smoothstep(0.83,0.99,max(abs(q.z),length(q.xy)));
+            beam+=mix(sky,textureLod(shadowtex0,uv,0.0),cover);
+        }
+        vec3 spectrum=mix(vec3(1.0,0.64,0.36),vec3(1.0,0.90,0.74),smoothstep(0.08,0.52,sun.y));
+        float amount=(1.0-exp(-0.022*path))*phase*day*(1.0-rain);
+        rgb+=spectrum*amount*(0.034*beam);
+    }
 #endif
     float emitter=0.0;
     if((id>=11&&id<=15) || id==19 || id==22){
         float hot=smoothstep(0.13,0.70,max(a.r,max(a.g,a.b)));
+        // Modulate only mapped emitters. The texture still defines colour,
+        // the light-source class sets power, and metal trim stays passive.
+        if(!lod && m.z<0.0)hot*=mix(0.30,1.08,-m.z);
+        else if(m.w*255.0>229.5)hot=0.0;
         vec3 glow=id==11 ? vec3(1.52,0.46,0.13) : (id==13?vec3(3.20,1.80,0.88):vec3(2.45));
         // Broad emitters need a shoulder before the exposure operator or
         // cool texels in a bright panel all converge on the same white.
@@ -311,8 +321,8 @@ void main(){
         if(id==11){
             float peak=max(a.r,max(a.g,a.b));
             vec3 spectrum=ltEmitterTint(uint(id));
-            vec3 radiance=mix(a,peak*spectrum,0.24*hot);
-            rgb+=radiance*vec3(0.72,0.61,0.59)*hot;
+            vec3 radiance=mix(a,peak*spectrum,0.16*hot);
+            rgb+=radiance*vec3(0.64,0.58,0.56)*hot/(1.0+0.12*peak);
         }else{
             if(id==12)glow*=0.42;
             rgb+=a*glow*hot;
@@ -323,32 +333,51 @@ void main(){
 #endif
         emitter=ltPointEmitter(uint(id)) ? hot:0.0;
     }
+    float screenShare=0.0;
     float metal=ltFixture(id,base.rgb,m.zw);
-    float rough=m.z>0.0 ? max(0.055,1.0-m.z):mix(0.78,0.43,metal);
-    float wet=rain*smoothstep(0.85,0.994,sky)*up*float(!plant);
-    if(metal>0.001 || m.z>0.35 || wet>0.08){
+    float rough=m.z>0.0 ? max(0.07,1.0-m.z):mix(0.78,0.43,metal);
+    // Smoothness alone also occurs on dry, zero-reflectance surfaces.
+    // Rain adds a separate water film, independent of the dry dielectric.
+    float wet=rain*smoothstep(0.85,0.994,sky)*up*float(!plant && id!=21 && m.z>=0.0);
+    bool mapped=m.w>0.0 && m.z>0.0 && !plant && !lod && id!=21 && emitter==0.0;
+    if(metal>0.001 || mapped || wet>0.08){
+        rough=mix(rough,min(rough,0.24),wet);
         vec3 r=reflect(ray,n);
         float facing=ltSat(-dot(n,ray));
         float grazing=pow(1.0-facing,5.0);
-        vec3 mirror=ltSkyFast(r,sun,day,rain)*env*smoothstep(-0.19,0.48,r.y);
-        mirror+=0.13*diffuse;
+        float skyView=smoothstep(-0.19,0.48,r.y);
+#ifdef LT_OVERWORLD
+        float access=env*skyView;
+#else
+        // These dimensions do not populate the skylight channel.
+        float access=(0.18+0.42*skyView)*apertureAO;
+#endif
+        vec3 mirror=ltSkyFast(r,sun,day,rain)*access+diffuse*(0.23+0.23*rough);
 #ifdef LT_REFLECT
-        if(range<40.0 && (metal>0.05||rough<0.42)){
-            vec4 hit=ltVoxelReflection(p,n,r,sun,day,rain,rough);
-            mirror=mix(mirror,hit.rgb,hit.a);
+        if(range<40.0 && (metal>0.05||rough<0.48)){
+            vec4 hit=ltVoxelReflection(p,biasNormal,r,sun,day,rain,rough);
+            mirror=mix(mirror,hit.rgb,hit.a*(1.0-smoothstep(30.0,40.0,range)));
         }
 #endif
-        vec3 h=normalize(l-ray);
-        float highlight=pow(ltSat(dot(h,n)),mix(280.0,13.0,rough))*direct;
-        float gloss=0.025+0.048*wet+0.15*grazing;
-        vec3 reflected=mirror*(1.0-0.65*rough)+highlight*key;
-        // Weight the open sky by the elevation of the reflected direction.
-        // Reduce diffuse energy before both GI and specular are combined.
-        float skyView=smoothstep(0.02,0.62,r.y);
-        vec3 metalTint=mix(vec3(0.18),a,0.78);
-        vec3 hardware=0.082*rgb+(0.13+0.30*skyView+0.32*grazing)*metalTint*reflected;
-        hardware+=metalTint*(0.028+0.11*up)*diffuse;
-        rgb=mix(rgb+gloss*reflected,LT_HARDWARE*hardware,metal);
+        float highlight=pow(ltSat(dot(normalize(l-ray),n)),mix(280.0,13.0,rough))*direct;
+        vec3 reflected=mirror*(1.0-0.58*rough)+highlight*key;
+        float f0=max(mapped?m.w:0.0,0.032*wet);
+        // Compress high dielectric F0 smoothly so tinted minerals retain
+        // their body colour in a bright environment. Split a single
+        // Fresnel budget across the coarse and visible returns.
+        float spec=mix(f0/(1.0+1.28*f0),1.0,grazing)*smoothstep(0.0,0.42,1.0-rough);
+        spec*=max(float(mapped),wet);
+#if defined LT_REFLECT && LT_WATER_STEPS > 0
+        if(mapped && range<36.0){
+            float polish=smoothstep(0.40,0.72,m.z)*(1.0-smoothstep(22.0,36.0,range));
+            screenShare=mix(0.55*spec,0.84,metal)*polish;
+            if(metal==0.0)spec=(spec-screenShare)/(1.0-screenShare);
+        }
+#endif
+        vec3 tint=mix(a,vec3(1.0),0.045+0.44*grazing);
+        vec3 hardware=0.085*rgb+tint*(0.53+0.30*skyView)*reflected;
+        hardware+=tint*(0.12+0.16*up)*diffuse;
+        rgb=mix(mix(rgb,reflected,spec),LT_HARDWARE*hardware,metal);
     }
 #ifdef LT_OVERWORLD
     // The air path to a dark hillside is still wet. Use the viewer and
@@ -357,7 +386,13 @@ void main(){
     float openPath=max(observedSky,smoothstep(0.04,0.65,sky));
     float veil=mix(smoothstep(0.43,0.93,sky),openPath,smoothstep(8.0,42.0,range));
     float air=0.83*rain*day*veil*(1.0-exp(-0.0044*max(0.0,range-5.0)));
-    rgb=mix(rgb,vec3(0.38,0.44,0.54),air);
+    float distanceInAir=max(0.0,range-16.0);
+    float dry=(1.0-exp(-0.00135*distanceInAir))*veil*(1.0-rain);
+    vec3 horizon=mix(vec3(0.015,0.017,0.026),vec3(0.26,0.32,0.40),day);
+    if(isEyeInWater==0){
+        rgb=mix(rgb,horizon,dry*mix(0.74,0.24,day));
+        rgb=mix(rgb,vec3(0.38,0.44,0.54),air);
+    }
 #elif defined LT_END
     // Forward scatter along the visible segment only. Preserve nearby
     // silhouettes and the colour difference between key and ambient.
@@ -367,10 +402,13 @@ void main(){
 #elif defined LT_NETHER
     // A short column scatters little airlight. Average the hemispheres
     // near the eye before converging on the distant volcanic haze.
-    float transmission=exp(-range*0.012);
-    vec3 haze=ltSkyFast(ray,sun,day,rain);
+    float transmission=exp(-max(0.0,range-1.25)*0.010);
+    vec3 biome=max(fogColor,vec3(0.0));
+    vec3 haze=mix(ltSkyFast(ray,sun,day,rain),biome*biome,0.26);
     vec3 diffuseFog=0.18*ltAmbientField(ray.y,sky,day,rain);
     rgb=mix(mix(haze,diffuseFog,transmission),rgb,transmission);
 #endif
-    color=vec4(max(rgb,vec3(0.0)),emitter);
+    // Positive alpha seeds bloom. A negative value reserves reflection
+    // energy for the composite pass. These are mutually exclusive.
+    color=vec4(max(rgb,vec3(0.0)),emitter-screenShare);
 }

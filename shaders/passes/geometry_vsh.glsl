@@ -4,6 +4,10 @@
 in vec4 mc_Entity;
 #endif
 uniform int blockEntityId;
+#if defined LT_GBUFFERS_TERRAIN || defined LT_GBUFFERS_TERRAIN_CUTOUT || defined LT_GBUFFERS_TERRAIN_SOLID
+in vec2 mc_midTexCoord;
+flat out vec4 ltSprite;
+#endif
 out vec2 ltTex,ltLevel;
 out vec3 ltPos,ltN;
 out vec4 ltColor;
@@ -21,6 +25,9 @@ void main(){
     ltPos=(gbufferModelViewInverse*(gl_ModelViewMatrix*gl_Vertex)).xyz;
     ltN=mat3(gbufferModelViewInverse)*(gl_NormalMatrix*gl_Normal);
     ltTex=(gl_TextureMatrix[0]*gl_MultiTexCoord0).xy;
+#if defined LT_GBUFFERS_TERRAIN || defined LT_GBUFFERS_TERRAIN_CUTOUT || defined LT_GBUFFERS_TERRAIN_SOLID
+    ltSprite=vec4(mc_midTexCoord,abs(ltTex-mc_midTexCoord));
+#endif
     ltLevel=clamp(((gl_TextureMatrix[1]*gl_MultiTexCoord1).xy-0.03125)*(16.0/15.0),0.0,1.0);
     ltColor=gl_Color;
     ltId=1;

@@ -1,7 +1,7 @@
 #include "/lib/common.glsl"
 flat in vec3 ltPastOffset;
-uniform sampler2D colortex8,colortex3,colortex4,colortex5;
-uniform sampler2D colortex9,depthtex0,depthtex1;
+uniform sampler2D colortex8,colortex3,colortex4,colortex5,colortex6;
+uniform sampler2D colortex9,depthtex0,depthtex1,colortex1,colortex2;
 #include "/lib/sky.glsl"
 #include "/lib/water.glsl"
 in vec2 ltUV;
@@ -41,7 +41,7 @@ void main(){
     // Use actual visible radiance and transmittance. Sky and white surfaces
     // cannot feed this lens term. Normalise bright cores without losing hue.
     float peak=max(lit.r,max(lit.g,lit.b));
-    float seed=lit.a*(1.0-overlay.a)*smoothstep(0.15,0.95,peak);
+    float seed=max(lit.a,0.0)*(1.0-overlay.a)*smoothstep(0.15,0.95,peak);
     vec4 meta=texelFetch(colortex3,xy,0);
     // Store sky visibility separately in unused alpha. Mip averages
     // estimate the solid angle of gaps independently of lamp brightness.
@@ -49,6 +49,30 @@ void main(){
     lightSeed=vec4(lit.rgb*(seed/max(1.0,peak)),skyOpen);
     vec3 view=ltViewRay(ltUV);
     float d=meta.w<0.0 ? ltDistance(view,meta.x):meta.x;
+#if defined LT_REFLECT && LT_WATER_STEPS > 0
+    // Negative alpha is the weight reserved by opaque shading. Reject
+    // rays below the actual plane, even when a bevel tilts the normal.
+    if(lit.a<0.0 && overlay.a<0.99){
+        vec3 n=ltNormal(texelFetch(colortex2,xy,0).xy);
+        vec3 r=reflect(view,n);
+        vec3 plane=ltBiasNormal(n,floor(meta.y*0.5));
+        if(dot(plane,r)>0.0){
+            mat3 toView=mat3(gbufferModelView);
+            vec3 origin=ltViewOffset()+toView*(view*d+plane*(0.018+0.0009*d));
+            float travel;
+            vec4 hit=ltScreenReflection(origin,toView*r,toView*plane,travel);
+            float cone=travel*(1.0-meta.z)*(1.0-meta.z);
+            float trust=hit.a*smoothstep(0.05,0.24,travel)/(1.0+1.42*cone);
+            vec3 target=hit.rgb;
+            if(meta.w*255.0>229.5){
+                vec3 a=pow(texelFetch(colortex1,xy,0).rgb,vec3(2.16));
+                float grazing=pow(1.0-ltSat(-dot(n,view)),5.0);
+                target*=LT_HARDWARE*mix(a,vec3(1.0),0.045+0.44*grazing);
+            }
+            rgb+=(target-lit.rgb)*trust*(-lit.a)*(1.0-overlay.a);
+        }
+    }
+#endif
     float waterDepth=texelFetch(colortex9,xy,0).r;
     float distanceToLayer=ltDistance(view,waterDepth);
     bool distantWater=waterDepth>1.0 && overlay.a<0.995 && (d<=0.0 || distanceToLayer<d);
@@ -80,7 +104,8 @@ void main(){
     vec4 pastView=gbufferPreviousModelView*(d>0.0?vec4(prevPoint,1.0):vec4(view,0.0));
     vec4 clip=gbufferPreviousProjection*pastView;
     vec2 old=clip.xy*0.5/max(clip.w,0.0001)+0.5;
-    if(clip.w>0.0&&!distantWater&&frameCounter>1&&all(lessThan(abs(old-0.5),vec2(0.4999)))){
+    bool sameMedium=(texelFetch(colortex6,ivec2(1,0),0).b>0.5)==(isEyeInWater==1);
+    if(sameMedium&&clip.w>0.0&&!distantWater&&frameCounter>1&&all(lessThan(abs(old-0.5),vec2(0.4999)))){
         vec4 history=textureLod(colortex5,old,0.0);
         float delta=abs(history.w-(d==0.0 ? 0.0:length(pastView.xyz-ltPastOffset)));
         if(delta<0.08+0.012*d && !any(isnan(history.rgb)) && !any(isinf(history.rgb))){

@@ -73,11 +73,24 @@ void main(){
     float adaptation=day*shelter*float(isEyeInWater==0);
     desired*=exp2(0.94*adaptation);
 #endif
+    // Immersion is independent of the optional wet lens. An underwater
+    // scene cannot be metered against the daylight ceiling above water.
+    bool submerged=isEyeInWater==1;
+    vec4 context=texelFetch(colortex6,ivec2(1,0),0);
+    bool crossed=submerged!=(context.b>0.5);
+    if(submerged){
+        desired=clamp(pow(0.135/max(scene,0.008),0.48),0.80,2.55);
+    }
     vec4 state=texelFetch(colortex6,ivec2(0),0);
     float previous=state.r;
     bool reset=frameCounter<2 || !(previous>0.3&&previous<4.0)
                || distance(cameraPosition,previousCameraPosition)>8.0;
     if(reset)previous=desired;
+    else if(crossed){
+        // Leave some adaptation for the eye, without a dark entry frame
+        // or a white flash when a bright sky replaces deep water.
+        previous=clamp(previous,desired*(submerged?0.70:0.92),desired*1.055);
+    }
     float dt=clamp(frameTime,0.0,0.125);
     // Separate slower retinal adaptation from local contrast. Limit
     // contrast compensation to views dominated by short, shaded paths.
@@ -87,9 +100,9 @@ void main(){
         float target=day*float(isEyeInWater==0)*smoothstep(0.24,0.66,surround/35.0)
                     *mix(0.35,1.0,max(cover,smoothstep(0.08,0.32,enclosed/35.0)));
         float last=texelFetch(colortex6,ivec2(1,0),0).r;
-        if(!reset && last>=0.0 && last<=1.0 && LT_ADAPTATION>0.0)
+        if(!reset && !crossed && last>=0.0 && last<=1.0 && LT_ADAPTATION>0.0)
             target=mix(target,last,exp(-6.0*dt/max(0.01,LT_ADAPTATION)));
-        meter=vec4(target,scene,0.0,0.0);
+        meter=vec4(target,scene,float(submerged),0.0);
         return;
     }
     float rate=desired>previous ? 1.45:2.25;
@@ -99,7 +112,7 @@ void main(){
 #ifdef LT_DOF
     focus=ltFocusTarget();
     if(focus<0.0)focus=(!reset && state.g>=0.0 && state.g<=1.4) ? state.g:0.0;
-    if(!reset && state.g>=0.0 && state.g<=1.4 && LT_FOCUS_DISTANCE==0.0){
+    if(!reset && !crossed && state.g>=0.0 && state.g<=1.4 && LT_FOCUS_DISTANCE==0.0){
         float response=LT_FOCUS_SPEED*mix(4.5,8.5,smoothstep(0.008,0.18,abs(state.g-focus)));
         focus=mix(focus,state.g,exp(-response*dt));
     }

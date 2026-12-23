@@ -82,6 +82,45 @@ vec3 ltReflectionSample(vec2 uv, float travel) {
                  + textureLod(colortex8, uv + b, 0.0).rgb
                  + textureLod(colortex8, uv - b, 0.0).rgb);
 }
+
+// At grazing incidence an entire bank can fit between two march steps.
+// In projected coordinates the water hit and reflected vanishing point
+// delimit a line. A measured opaque depth fixes its position on that line,
+// even for Voxy shores beyond the finite trace budget.
+vec4 ltShoreReturn(vec3 view, vec3 direction, vec3 plane) {
+    vec4 start = gbufferProjection * vec4(view, 1.0);
+    vec4 delta = gbufferProjection * vec4(direction, 0.0);
+    if (delta.w <= 0.05 || start.w < 0.05) return vec4(0.0);
+    vec2 origin = 0.5 + 0.5 * start.xy / start.w;
+    vec2 span = 0.5 + 0.5 * delta.xy / delta.w - origin;
+    vec2 resolution = vec2(viewWidth, viewHeight);
+    // Start near the horizon, then converge on the reflected surface.
+    // Reject sky, objects in front of the water, and submerged terrain.
+    vec2 uv = origin + 0.5 * span;
+    vec4 best = vec4(0.0);
+    for (int i = 0; i < 3; ++i) {
+        if (any(greaterThanEqual(abs(uv - 0.5), vec2(0.5)))) break;
+        float depth = ltReflectionZ(uv);
+        if (depth >= 1e7 || depth < start.w * 0.996) break;
+        vec2 projected = origin + span * (1.0 - start.w / depth);
+        vec2 error = (projected - uv) * resolution;
+        float confidence = 1.0 - smoothstep(0.75, 3.2, length(error));
+        if (confidence > best.a) {
+            ivec2 pixel = ivec2(uv * resolution);
+            vec2 center = (vec2(pixel) + 0.5) / resolution;
+            vec3 ray = ltWaterView(center, 0.5) - ltViewOffset();
+            float w = (gbufferProjection * vec4(ray, 0.0)).w;
+            vec3 hit = ltViewOffset() + ray * (depth / max(w, 1e-6));
+            float pixelSize = 2.0 * depth / (viewHeight * gbufferProjection[1][1]);
+            confidence *= smoothstep(-0.65, 0.20, dot(hit - view, plane) / pixelSize);
+            if (confidence > best.a)
+                best = vec4(texelFetch(colortex8, pixel, 0).rgb, confidence);
+            if (best.a >= 0.99) break;
+        }
+        uv = projected;
+    }
+    return best;
+}
 #endif
 
 // Project the ray once in homogeneous coordinates. Bracket the first
@@ -134,6 +173,11 @@ vec4 ltScreenReflection(vec3 origin, vec3 direction, vec3 plane, out float trave
                 trust *= 1.0 - smoothstep(0.26 * thickness, 1.3 * thickness, zError);
             }
             trust *= 1.0 - smoothstep(0.72 * reach, reach, hi);
+#ifdef LT_COMPOSITE
+            // A first-person model uses another projection.
+            if (trust > 0.001 && int(texelFetch(colortex1, ivec2(uv*vec2(viewWidth,viewHeight)), 0).a*255.0+0.5)==21)
+                trust = 0.0;
+#endif
             if (trust > 0.001) {
                 travel = length(hit - origin);
                 return vec4(ltReflectionSample(uv, travel), trust);
@@ -213,7 +257,7 @@ vec3 ltWaterBottom(vec2 uv, vec3 view, vec3 incident, vec3 plane, vec3 n,
 // of where the interface splits that path.
 vec3 ltWaterScatter(float day) {
     float openSky = clamp(float(eyeBrightnessSmooth.y) / 240.0, 0.0, 1.0);
-    return vec3(0.0018, 0.038, 0.044) * (0.055 + day * (0.16 + 0.84 * openSky));
+    return vec3(0.0032, 0.046, 0.078) * (0.045 + day * (0.13 + 0.87 * openSky));
 }
 
 // Inside Snell's window, reproject the outgoing air ray. The apparent
@@ -387,7 +431,7 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
         float broadening = day * (1.0 - 0.75 * rain);
         environment = mix(environment, vec3(skyY), 0.17 * broadening);
         float elevation = smoothstep(0.02, 0.63, reflection.y);
-        environment *= mix(1.42 - 0.35 * proximity, 0.96, elevation) /
+        environment *= mix(0.78 - 0.19 * proximity, 0.94, elevation) /
                        (1.0 + broadening * (0.07 + 0.68 * elevation * skyY));
         // Forward scattering around the sun survives partial cloud
         // coverage. Evaluate in direction space, independently of glints.
@@ -427,6 +471,21 @@ vec3 ltWater(vec3 pos, vec3 normal, vec2 uv, vec3 sun, float day, float rain,
             float facing = clamp(-dot(face, reflection), 0.0, 1.0);
             environment = mix(environment, local, confidence * (0.36 + 0.42 * facing));
         }
+    }
+#endif
+#if LT_WATER_STEPS > 0
+    if (!underwater && plane.y > 0.85 && incidence < 0.18 && ssr.a < 0.99) {
+        vec4 shore = ltShoreReturn(view, toView * reflection, planeView);
+        // Average unresolved ripples against the undistorted plane
+        // when a small normal change sends the ray past a silhouette.
+        if (shore.a < 0.5 && incidence < 0.085) {
+            vec4 flatHit = ltShoreReturn(view, reflect(incident, planeView), planeView);
+            float span = 1.0 - smoothstep(0.018, 0.085, incidence);
+            if (flatHit.a * span > shore.a)
+                shore = vec4(flatHit.rgb, flatHit.a * span);
+        }
+        shore.a *= 1.0 - smoothstep(0.055, 0.18, incidence);
+        environment = mix(environment, shore.rgb, shore.a);
     }
 #endif
     vec3 mirror = mix(environment, ssr.rgb, ssr.a);

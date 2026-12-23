@@ -38,3 +38,10 @@ Different rates for increasing and decreasing exposure follow the discussion of
 The meter, focus estimator and disc filter are independent GLSL implementations.
 IterationRP was used for visual comparisons only. No external camera code or
 reference captures are included in the shader pack.
+
+## Material maps
+
+The [LabPBR specification](https://shaderlabs.org/wiki/LabPBR_Material_Standard)
+informed the terrain channel layout. The bounded height offset, surface basis
+and reflection weighting are independent implementations. No resource pack
+textures, models or shaders are distributed here.

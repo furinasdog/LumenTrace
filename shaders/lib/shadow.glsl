@@ -1,5 +1,29 @@
 #ifndef LT_SHADOW
 #define LT_SHADOW
+#if defined LT_DEFERRED1 && !defined LT_NETHER
+#include "/lib/vox/trace.glsl"
+// A shadow-map bias can step through the inward-facing surface of a
+// neighbouring block. Test only the contact interval, starting on the
+// free side of the receiver, before applying the larger map offset.
+const float ltContactReach = 0.36;
+float ltContactVisibility(vec3 pos,vec3 n,vec3 light){
+    vec3 origin=ltVoxOrigin(pos,n);
+    // No texel reads on the interior of a face. At most one grid
+    // crossing per axis can occur over this sub-block interval.
+    if(all(equal(floor(origin),floor(origin+light*ltContactReach))))return 1.0;
+    float coverage=ltVoxCoverage(origin);
+    if(coverage<=0.0)return 1.0;
+    vec3 face;
+    float t;
+    uint word=ltVoxWalk(origin,light,3,ltContactReach,face,t);
+    uint kind=(word>>24u)&31u;
+    // Avoid treating thin geometry, foliage or luminous cells as a
+    // full occluder. Keep their original alpha-tested shadow instead.
+    bool solid=kind==1u || kind==4u || kind==5u;
+    if(!solid)return 1.0;
+    return mix(1.0,smoothstep(0.21,ltContactReach,t),coverage);
+}
+#endif
 uniform sampler2DShadow shadowtex0;
 const bool shadowHardwareFiltering = true;
 const bool shadowtex0Nearest = false;
@@ -8,10 +32,11 @@ float ltVisible(vec3 pos,vec3 n,float access) {
     return 0.0;
 #else
 #ifdef LT_END
-    float lightDot=clamp(dot(n,ltEndAxis()),0.0,1.0);
+    vec3 light=ltEndAxis();
 #else
-    float lightDot=clamp(dot(n,normalize(mat3(gbufferModelViewInverse)*shadowLightPosition)),0.0,1.0);
+    vec3 light=normalize(mat3(gbufferModelViewInverse)*shadowLightPosition);
 #endif
+    float lightDot=clamp(dot(n,light),0.0,1.0);
     vec3 p=pos+n*(0.024+0.032*(1.0-lightDot)+0.00085*length(pos));
 #ifdef LT_END
     vec3 q=ltEndShadow(p);
@@ -44,6 +69,9 @@ float ltVisible(vec3 pos,vec3 n,float access) {
         inner+=texture(shadowtex0,s+vec3(k.y,-k.x,0.0));
         a=mix(a,0.25*inner,0.48);
     }
+#ifdef LT_DEFERRED1
+    if(a>0.0 && lightDot>0.0)a*=ltContactVisibility(pos,n,light);
+#endif
     return mix(distant,a,useMap);
 #endif
 }
